@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "223315475219",
+    "project_id": "paymentpanel-4c2f3",
+    "storage_bucket": "paymentpanel-4c2f3.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:223315475219:android:ca7b378ce036a9514578e6",
+        "android_client_info": {
+          "package_name": "com.example.paymentpanel"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyC1FgYsult78NR9EMM1h1jUEuENcAuNlGQ"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
