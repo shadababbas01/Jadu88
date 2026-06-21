@@ -26,7 +26,7 @@ public class UssdAccessibilityService extends AccessibilityService {
     }
 
     public interface OnSequenceCompleteListener {
-        void onComplete(String id);
+        void onComplete(String id, String finalMessage);
         void onError(String id, String errorMessage);
     }
 
@@ -45,6 +45,8 @@ public class UssdAccessibilityService extends AccessibilityService {
     private static long nextPromptReadyAtMs = 0L;
     private static boolean promptSignalSeen = false;
     private static boolean waitingForNextPrompt = false;
+    // Raw text of the final response dialog, captured before we dismiss it.
+    private static String lastFinalMessage = "";
 
     public static void startSequence(String id, List<String> inputs, OnSequenceCompleteListener listener) {
         currentAutomationId = id;
@@ -56,9 +58,10 @@ public class UssdAccessibilityService extends AccessibilityService {
         nextPromptReadyAtMs = System.currentTimeMillis() + STEP_DELAY_MS;
         promptSignalSeen = false;
         waitingForNextPrompt = false;
+        lastFinalMessage = "";
         completionListener = listener;
 
-        Log.d(TAG, "USSD automation started");
+        Notify.event(TAG, "USSD automation started (" + ussdInputs.size() + " steps)");
         Log.d(TAG, "Waiting for USSD prompt 1");
 
         schedulePolling(0L);
@@ -139,12 +142,24 @@ public class UssdAccessibilityService extends AccessibilityService {
             }
 
             if (!hasInputField) {
-                Log.d(TAG, "Final response detected");
-                if (tapOkButton(root)) {
-                    Log.d(TAG, "OK tapped");
-                    completeAutomation();
-                    return;
+                // 1) Save the final on-screen message (success or failure - both end up here).
+                String message = extractVisibleText(root);
+                if (message != null && !message.isEmpty()) {
+                    lastFinalMessage = message;
                 }
+                Notify.event(TAG, "Final USSD message: " + lastFinalMessage);
+
+                // 2) Complete the sequence -> fires onComplete -> calls the create-withdrawal API.
+                completeAutomation();
+
+                // 3) Dismiss the dialog by tapping OK/Okay. Best-effort: we already saved the
+                //    message and called the API, so we complete even if no button is present.
+                if (tapOkButton(root)) {
+                    Notify.event(TAG, "Dismissed final message (OK tapped)");
+                } else {
+                    Notify.log(TAG, "No OK/Okay button found; message already saved & reported");
+                }
+                return;
             }
         }
 
@@ -180,8 +195,8 @@ public class UssdAccessibilityService extends AccessibilityService {
 
         String input = ussdInputs.get(currentStep);
         int displayIndex = currentStep + 1;
-        Log.d(TAG, "Prompt " + displayIndex + " detected");
-        Log.d(TAG, "Entering input " + displayIndex + "/" + ussdInputs.size());
+        // Never toast/log the input VALUE (the last step is the PIN) - only the step index.
+        Notify.event(TAG, "Entering USSD input " + displayIndex + "/" + ussdInputs.size());
 
         clearUssdInputField(inputField);
         typeIntoUssdInputField(inputField, input);
@@ -221,6 +236,30 @@ public class UssdAccessibilityService extends AccessibilityService {
 
     private static boolean hasInputField(AccessibilityNodeInfo node) {
         return findInputField(node) != null;
+    }
+
+    /** Collects visible text from a dialog tree so the final result message can be reported. */
+    private static String extractVisibleText(AccessibilityNodeInfo node) {
+        if (node == null) {
+            return "";
+        }
+        StringBuilder sb = new StringBuilder();
+        collectText(node, sb);
+        return sb.toString().trim();
+    }
+
+    private static void collectText(AccessibilityNodeInfo node, StringBuilder sb) {
+        if (node == null) {
+            return;
+        }
+        CharSequence text = node.getText();
+        if (text != null && text.length() > 0) {
+            if (sb.length() > 0) sb.append(' ');
+            sb.append(text);
+        }
+        for (int i = 0; i < node.getChildCount(); i++) {
+            collectText(node.getChild(i), sb);
+        }
     }
 
     private static AccessibilityNodeInfo findInputField(AccessibilityNodeInfo node) {
@@ -272,7 +311,10 @@ public class UssdAccessibilityService extends AccessibilityService {
     }
 
     private static boolean tapOkButton(AccessibilityNodeInfo root) {
-        return clickButtonByTexts(root, new String[]{"OK", "Ok", "Dismiss", "ঠিক আছে", "বন্ধ করুন"});
+        return clickButtonByTexts(root, new String[]{
+                "OK", "Ok", "Okay", "OKAY", "Dismiss", "Close", "Done",
+                "ঠিক আছে", "বন্ধ করুন"
+        });
     }
 
     private static boolean clickButtonByTexts(AccessibilityNodeInfo root, String[] texts) {
@@ -302,12 +344,13 @@ public class UssdAccessibilityService extends AccessibilityService {
         if (completionListener != null) {
             OnSequenceCompleteListener listener = completionListener;
             String id = currentAutomationId;
+            String finalMessage = lastFinalMessage;
             completionListener = null;
             currentAutomationId = null;
-            listener.onComplete(id);
+            listener.onComplete(id, finalMessage);
         }
 
-        Log.d(TAG, "USSD automation completed");
+        Notify.event(TAG, "USSD automation completed");
     }
 
     private static void failAutomation(String message, int failedStepIndex) {

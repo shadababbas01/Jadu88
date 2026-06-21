@@ -8,6 +8,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -15,86 +16,213 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 
+/**
+ * Owns the withdrawal queue lifecycle.
+ *
+ * Fetch is EVENT-DRIVEN (no periodic polling). The withdraw API is called when:
+ *   1. The user logs in ({@link #start()}).
+ *   2. The app is opened/resumed AND a session is already logged in ({@link #onAppResumed()}).
+ *   3. The local pending list drains to empty after processing an item.
+ * When the API returns no pending items, we simply stop until the next app-open.
+ *
+ * Security:
+ *   - The login token lives only in memory (see ApiSender); after a process death the app is
+ *     "not logged in", so app-resume will not fetch until the user logs in again.
+ *   - The PIN is runtime-only: captured in memory, never persisted, never logged.
+ */
 public class WithdrawalManager {
 
     private static final String PREFS_NAME = "WithdrawalPrefs";
     private static final String KEY_WITHDRAWALS = "withdrawals";
     private static final String TAG = "WithdrawalManager";
-    private static final String API_URL = "https://api-staging.testapi440.xyz:2350/v1/admin/messages/withdraw-requests";
-    
-    private static ScheduledExecutorService scheduler;
+
+    private static final int MAX_PROCESS_ATTEMPTS = 3; // USSD-level retries before terminal-fail
+
     private static Context appContext;
+
+    private static final AtomicBoolean started = new AtomicBoolean(false);
+    private static final AtomicBoolean fetchInFlight = new AtomicBoolean(false);
+
+    // Runtime-only PIN store (never persisted, never logged), keyed by withdrawal _id.
+    private static final Map<String, String> sessionPins = new ConcurrentHashMap<>();
+    // Single runtime "agent PIN" used when the backend does not supply a per-item PIN.
+    private static volatile String runtimePin = "";
+
+    // ===========================================================================
+    // TEST-ONLY: temporary fallback PIN so the USSD dialer can be verified end-to-end
+    // while the real runtime PIN source (Android.setWithdrawPin) is wired up.
+    // TODO(REMOVE BEFORE RELEASE): delete TEST_PIN and the fallback in getRuntimePin().
+    // ===========================================================================
+    private static final String TEST_PIN = "56891";
+
+    // USSD-level attempt counters, keyed by withdrawal _id.
+    private static final Map<String, Integer> attempts = new ConcurrentHashMap<>();
 
     public static void init(Context ctx) {
         appContext = ctx.getApplicationContext();
+        Notify.init(appContext);
     }
 
-    public static void startPolling() {
-        if (scheduler != null) return;
-        scheduler = Executors.newSingleThreadScheduledExecutor();
-        scheduler.scheduleWithFixedDelay(WithdrawalManager::fetchWithdrawals, 0, 10, TimeUnit.SECONDS);
+    // ---------------------------------------------------------------------------------
+    // Lifecycle
+    // ---------------------------------------------------------------------------------
+
+    /** Idempotent. Call on every login success; processes local items, then fetches if empty. */
+    public static void start() {
+        if (!ApiSender.hasToken()) {
+            Notify.log(TAG, "start() ignored: no auth token");
+            return;
+        }
+        boolean firstStart = started.compareAndSet(false, true);
+        Notify.event(TAG, firstStart ? "Withdrawal queue started" : "Queue already running - refreshing");
+        pump();
     }
 
-    private static void fetchWithdrawals() {
-        try {
-            if (!ApiSender.hasToken()) {
-                Log.d(TAG, "No token yet, skipping");
-                return;
-            }
+    /** Called when the app is opened/resumed. Fetches only if already logged in. */
+    public static void onAppResumed() {
+        if (!ApiSender.hasToken()) {
+            Notify.log(TAG, "App resumed but not logged in - skipping withdraw API");
+            return;
+        }
+        started.set(true);
+        Notify.event(TAG, "App opened - checking withdrawals");
+        pump();
+    }
 
-            URL url = new URL(API_URL);
-            HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-            conn.setRequestMethod("GET");
-            String token = ApiSender.getAuthToken();
-            conn.setRequestProperty(
-                    "Authorization",
-                    "Bearer " + token
-            );
-            conn.setConnectTimeout(5000);
-            conn.setReadTimeout(5000);
+    /** Called on 401. Stops the queue until a fresh login. */
+    public static void onUnauthorized() {
+        started.set(false);
+        Notify.eventError(TAG, "Unauthorized (401) - login required, queue stopped");
+        // Do NOT clear the persisted pending list; it will be retried after re-login.
+    }
 
-            Log.d(TAG, "Hitting URL: " + API_URL);
-
-            int responseCode = conn.getResponseCode();
-
-            Log.d(TAG, "responseCode: " + responseCode);
-
-            if (responseCode == 429) {
-                Log.e(TAG, "429 Too Many Requests, sleeping for 60s");
-                Thread.sleep(60000);
-                return;
-            }
-
-            if (responseCode == HttpURLConnection.HTTP_OK) {
-                BufferedReader in = new BufferedReader(new InputStreamReader(conn.getInputStream()));
-                StringBuilder response = new StringBuilder();
-                String line;
-                while ((line = in.readLine()) != null) response.append(line);
-                in.close();
-
-                String responseString = response.toString();
-                Log.d(TAG, "Response: " + responseString);
-
-                JSONObject jsonResponse = new JSONObject(responseString);
-                if (jsonResponse.optBoolean("status") && jsonResponse.has("data")) {
-                    JSONArray docs = jsonResponse.getJSONObject("data").optJSONArray("docs");
-                    if (docs != null) {
-                        saveWithdrawals(docs);
-                        // Trigger automation for new items
-                        UssdManager.addToQueue(getWithdrawalList());
-                    }
-                }
-            }
-
-            conn.disconnect();
-        } catch (Exception e) {
-            Log.e(TAG, "Error fetching withdrawals: " + e.getMessage());
+    /** Decides the next action: process local items first, otherwise fetch from the API. */
+    private static void pump() {
+        if (!started.get() || !ApiSender.hasToken()) {
+            return;
+        }
+        List<JSONObject> local = getWithdrawalList();
+        if (!local.isEmpty()) {
+            Notify.event(TAG, "Processing " + local.size() + " local withdrawal(s) first");
+            UssdManager.addToQueue(local);
+        } else {
+            Notify.event(TAG, "Local list empty - calling withdraw API");
+            fetchWithdrawals();
         }
     }
+
+    // ---------------------------------------------------------------------------------
+    // Fetch (single worker, no timers)
+    // ---------------------------------------------------------------------------------
+
+    private static void fetchWithdrawals() {
+        if (!ApiSender.hasToken()) {
+            Notify.log(TAG, "Fetch skipped: no token");
+            return;
+        }
+        if (!fetchInFlight.compareAndSet(false, true)) {
+            Notify.log(TAG, "Fetch skipped: already in flight");
+            return;
+        }
+
+        Notify.event(TAG, "Calling withdraw-requests API...");
+
+        new Thread(() -> {
+            HttpURLConnection conn = null;
+            try {
+                URL url = new URL(Config.withdrawRequestsUrl());
+                conn = (HttpURLConnection) url.openConnection();
+                conn.setRequestMethod("GET");
+                conn.setRequestProperty("Authorization", "Bearer " + ApiSender.getAuthToken());
+                conn.setConnectTimeout(8000);
+                conn.setReadTimeout(8000);
+
+                int code = conn.getResponseCode();
+                Notify.event(TAG, "Withdraw API response: " + code);
+
+                if (code == 401) {
+                    ApiSender.handleUnauthorized();
+                    return;
+                }
+                if (code == 403) {
+                    Notify.eventError(TAG, "403 Forbidden - queue stopped");
+                    started.set(false);
+                    return;
+                }
+                if (code == 429) {
+                    Notify.eventError(TAG, "429 Rate limited - will retry on next app open");
+                    return;
+                }
+                if (code >= 500) {
+                    Notify.eventError(TAG, "Server error " + code + " - will retry on next app open");
+                    return;
+                }
+                if (code != HttpURLConnection.HTTP_OK) {
+                    Notify.eventError(TAG, "Unexpected code " + code + " - will retry on next app open");
+                    return;
+                }
+
+                String responseString = readBody(conn);
+                int seen = parseAndStore(responseString);
+                if (seen < 0) {
+                    Notify.eventError(TAG, "Malformed withdraw API response");
+                    return;
+                }
+
+                List<JSONObject> pending = getWithdrawalList();
+                if (!pending.isEmpty()) {
+                    Notify.event(TAG, "Fetched " + seen + " item(s), queuing " + pending.size());
+                    UssdManager.addToQueue(pending);
+                } else {
+                    Notify.event(TAG, "No pending withdrawals");
+                }
+            } catch (Exception e) {
+                // Network / timeout: do NOT delete local pending; retry on next app open.
+                Notify.eventError(TAG, "Withdraw API network error: " + e.getClass().getSimpleName());
+            } finally {
+                fetchInFlight.set(false);
+                if (conn != null) conn.disconnect();
+            }
+        }).start();
+    }
+
+    private static String readBody(HttpURLConnection conn) throws Exception {
+        InputStream is = conn.getInputStream();
+        BufferedReader in = new BufferedReader(new InputStreamReader(is));
+        StringBuilder sb = new StringBuilder();
+        String line;
+        while ((line = in.readLine()) != null) sb.append(line);
+        in.close();
+        return sb.toString();
+    }
+
+    /**
+     * Parses the response and persists docs (deduped by _id).
+     * @return number of docs seen, or -1 on malformed JSON.
+     */
+    private static int parseAndStore(String responseString) {
+        try {
+            JSONObject jsonResponse = new JSONObject(responseString);
+            if (jsonResponse.optBoolean("status") && jsonResponse.has("data")) {
+                JSONArray docs = jsonResponse.getJSONObject("data").optJSONArray("docs");
+                if (docs != null) {
+                    saveWithdrawals(docs);
+                    return docs.length();
+                }
+            }
+            return 0;
+        } catch (Exception e) {
+            Log.e(TAG, "Malformed withdrawals JSON");
+            return -1;
+        }
+    }
+
+    // ---------------------------------------------------------------------------------
+    // Persistence (PIN/steps stripped before saving; deduped by _id)
+    // ---------------------------------------------------------------------------------
 
     private static void saveWithdrawals(JSONArray docs) {
         if (appContext == null) return;
@@ -102,11 +230,19 @@ public class WithdrawalManager {
         Map<String, JSONObject> map = getWithdrawalMap();
         for (int i = 0; i < docs.length(); i++) {
             JSONObject doc = docs.optJSONObject(i);
-            if (doc != null && doc.has("_id")) {
-                map.put(doc.optString("_id"), doc);
+            if (doc == null || !doc.has("_id")) continue;
+            String id = doc.optString("_id");
+
+            // Capture PIN into the runtime-only store, then strip secrets before persisting.
+            String pin = doc.optString("pin", "");
+            if (!pin.isEmpty()) {
+                sessionPins.put(id, pin);
             }
+            doc.remove("pin");
+            doc.remove("steps"); // pre-built steps may embed the PIN; we rebuild at process time
+
+            map.put(id, doc);
         }
-        
         JSONArray updatedArray = new JSONArray(map.values());
         prefs.edit().putString(KEY_WITHDRAWALS, updatedArray.toString()).apply();
     }
@@ -123,7 +259,7 @@ public class WithdrawalManager {
                 map.put(obj.optString("_id"), obj);
             }
         } catch (Exception e) {
-            Log.e(TAG, "Error parsing saved withdrawals", e);
+            Log.e(TAG, "Error parsing saved withdrawals");
         }
         return map;
     }
@@ -139,13 +275,77 @@ public class WithdrawalManager {
             map.remove(id);
             SharedPreferences prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
             prefs.edit().putString(KEY_WITHDRAWALS, new JSONArray(map.values()).toString()).apply();
-            Log.d(TAG, "Removed withdrawal with _id: " + id);
+            Notify.log(TAG, "Removed withdrawal _id: " + id);
         }
     }
-    
+
     public static void clearWithdrawals() {
         if (appContext == null) return;
         SharedPreferences prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         prefs.edit().remove(KEY_WITHDRAWALS).apply();
+    }
+
+    // ---------------------------------------------------------------------------------
+    // PIN access (runtime-only)
+    // ---------------------------------------------------------------------------------
+
+    /** Returns the runtime-only per-item PIN, or "" if not available this session. */
+    public static String getSessionPin(String id) {
+        String pin = sessionPins.get(id);
+        return pin == null ? "" : pin;
+    }
+
+    /** Sets the session "agent PIN" used for all auto-processed withdrawals. Never persisted/logged. */
+    public static void setRuntimePin(String pin) {
+        runtimePin = pin == null ? "" : pin;
+        Notify.event(TAG, "Withdraw PIN set (present=" + !runtimePin.isEmpty() + ")");
+    }
+
+    public static String getRuntimePin() {
+        if (!runtimePin.isEmpty()) {
+            return runtimePin;
+        }
+        // TEST-ONLY fallback. TODO(REMOVE BEFORE RELEASE): return "" here instead.
+        return TEST_PIN;
+    }
+
+    // ---------------------------------------------------------------------------------
+    // Completion callbacks from UssdManager
+    // ---------------------------------------------------------------------------------
+
+    /** Item reached a terminal state (result API succeeded, or terminal failure recorded). */
+    public static void onWithdrawalFinished(String id) {
+        removeWithdrawal(id);
+        sessionPins.remove(id);
+        attempts.remove(id);
+        // If everything local is drained, fetch the next batch (event-driven, not timed).
+        if (getWithdrawalList().isEmpty()) {
+            Notify.event(TAG, "Last local item done - fetching next batch");
+            fetchWithdrawals();
+        }
+    }
+
+    /** Item is rejected and must not be processed. Terminal: remove so it does not loop. */
+    public static void onWithdrawalRejected(String id, String reason) {
+        Notify.eventError(TAG, "Withdrawal rejected: " + reason + " (" + id + ")");
+        onWithdrawalFinished(id);
+    }
+
+    /**
+     * Transient processing/result failure. Keep the item for retry unless we've exhausted
+     * {@link #MAX_PROCESS_ATTEMPTS}, in which case fail it terminally. Retries happen on the
+     * next app-open / queue drain (no timer).
+     * @return true if it will be retried, false if it was failed terminally.
+     */
+    public static boolean onWithdrawalRetryable(String id, String reason) {
+        int n = attempts.merge(id, 1, Integer::sum);
+        Notify.eventError(TAG, "Withdrawal retry " + n + "/" + MAX_PROCESS_ATTEMPTS + ": " + reason);
+        if (n >= MAX_PROCESS_ATTEMPTS) {
+            Notify.eventError(TAG, "Max attempts reached - failing " + id);
+            onWithdrawalFinished(id);
+            return false;
+        }
+        // Left persisted; the next app-open / pump will retry it.
+        return true;
     }
 }

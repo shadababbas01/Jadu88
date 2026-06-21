@@ -7,40 +7,56 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 
-import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.text.SimpleDateFormat;
 import java.util.ArrayList;
+import java.util.Date;
 import java.util.LinkedList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Queue;
+import java.util.TimeZone;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public class UssdManager {
+
     private static final String TAG = "UssdManager";
     private static final Queue<JSONObject> executionQueue = new LinkedList<>();
     private static boolean isRunning = false;
     private static Context appContext;
 
+    // The request currently being dialed, so we can build the result report on completion.
+    private static JSONObject currentRequest;
+
+    private static final Pattern TRX_PATTERN =
+            Pattern.compile("(?:TrxID|TxnID|Trx ID|Txn ID|TXN)\\s*[:#]?\\s*([A-Za-z0-9]+)");
+
+    /** Domain rule: recipient numbers arrive with a 2-char prefix that must be trimmed before dialing. */
     private static String trimFirstTwoDigits(String value) {
-        if (value == null) {
-            return "";
-        }
+        if (value == null) return "";
         String trimmed = value.trim();
         return trimmed.length() > 2 ? trimmed.substring(2) : "";
     }
 
     public static void init(Context context) {
         appContext = context.getApplicationContext();
+        Notify.init(appContext);
     }
 
     public static synchronized void addToQueue(List<JSONObject> requests) {
+        if (requests == null) return;
         for (JSONObject request : requests) {
-            boolean alreadyInQueue = false;
             String id = request.optString("_id");
-            for (JSONObject qItem : executionQueue) {
-                if (qItem.optString("_id").equals(id)) {
-                    alreadyInQueue = true;
-                    break;
+            String activeId = currentRequest != null ? currentRequest.optString("_id") : null;
+            boolean alreadyInQueue = id.equals(activeId);
+            if (!alreadyInQueue) {
+                for (JSONObject qItem : executionQueue) {
+                    if (qItem.optString("_id").equals(id)) {
+                        alreadyInQueue = true;
+                        break;
+                    }
                 }
             }
             if (!alreadyInQueue) {
@@ -52,9 +68,11 @@ public class UssdManager {
     }
 
     /**
-     * Supports both automatic withdrawal requests and direct manual calls from JS.
+     * Manual USSD trigger from JS. PIN is runtime-only (passed in, never persisted/logged here).
+     * Channel code is derived from the provider implied by the supplied channelCode.
      */
-    public static void executeUssd(Context context, String channelCode, String firstEntry, String recipient, String amount, String pin) {
+    public static void executeUssd(Context context, String channelCode, String firstEntry,
+                                   String recipient, String amount, String pin) {
         try {
             appContext = context.getApplicationContext();
 
@@ -62,31 +80,20 @@ public class UssdManager {
             manualRequest.put("_id", "manual_" + System.currentTimeMillis());
             manualRequest.put("channelCode", channelCode);
             manualRequest.put("firstEntry", (firstEntry != null && !firstEntry.isEmpty()) ? firstEntry : "1");
-            manualRequest.put("pin", (pin != null && !pin.isEmpty()) ? pin : "56891");
+            // PIN held only on the in-memory request object for this manual run.
+            manualRequest.put("pin", pin == null ? "" : pin);
 
             JSONObject payload = new JSONObject();
-           payload.put("account_number", trimFirstTwoDigits(recipient));
-            // payload.put("account_number", "01723602161");
-            payload.put("amount", amount);
+            payload.put("account_number", recipient == null ? "" : recipient);
+            payload.put("amount", amount == null ? "" : amount);
             manualRequest.put("payload", payload);
+            manualRequest.put("provider", ProviderUtils.providerFromChannelCode(channelCode));
 
-            JSONArray steps = new JSONArray();
-            steps.put((firstEntry != null && !firstEntry.isEmpty()) ? firstEntry : "1");
-            String trimmedRecipient = trimFirstTwoDigits(recipient);
-            if (!trimmedRecipient.isEmpty()) {
-                steps.put(trimmedRecipient);
-            }
-            if (amount != null && !amount.isEmpty()) {
-                steps.put(amount);
-            }
-            steps.put((pin != null && !pin.isEmpty()) ? pin : "56891");
-            manualRequest.put("steps", steps);
-            
             List<JSONObject> list = new ArrayList<>();
             list.add(manualRequest);
             addToQueue(list);
         } catch (Exception e) {
-            Log.e(TAG, "Error adding manual USSD to queue", e);
+            Log.e(TAG, "Error adding manual USSD to queue: " + e.getClass().getSimpleName());
         }
     }
 
@@ -96,74 +103,196 @@ public class UssdManager {
         }
 
         isRunning = true;
-        JSONObject nextRequest = executionQueue.poll();
-        if (nextRequest == null) {
+        final JSONObject request = executionQueue.poll();
+        if (request == null) {
             isRunning = false;
             return;
         }
+        currentRequest = request;
 
-        String id = nextRequest.optString("_id");
-        Log.d(TAG, "Processing USSD request: " + id);
+        final String id = request.optString("_id");
+        final boolean manual = id.startsWith("manual_");
+        Notify.event(TAG, "Processing withdrawal: " + id);
 
-        List<String> steps = new ArrayList<>();
-        JSONArray stepArray = nextRequest.optJSONArray("steps");
-        if (stepArray != null && stepArray.length() > 0) {
-            for (int i = 0; i < stepArray.length(); i++) {
-                String step = stepArray.optString(i, "");
-                if (!step.isEmpty()) {
-                    steps.add(step);
-                }
-            }
-        } else {
-            String firstEntry = nextRequest.optString("firstEntry", "1");
-            JSONObject payload = nextRequest.optJSONObject("payload");
-           String recipient = payload != null ? trimFirstTwoDigits(payload.optString("account_number", "")) : "";
-            // String recipient = "01723602161"; // Hardcoded for testing
-           String amount = payload != null ? payload.optString("amount", "10") : "";
-            // String amount = "50";
-            String pin = nextRequest.optString("pin", "56891");
+        // ---- Resolve provider + channel code (dynamic; no hard-coded values) ----
+        String provider = manual
+                ? ProviderUtils.providerFromChannelCode(request.optString("channelCode", ""))
+                : resolveProvider(request);
 
-            steps.add(firstEntry.isEmpty() ? "1" : firstEntry);
-            if (!recipient.isEmpty()) {
-                steps.add(recipient);
-            }
-            if (!amount.isEmpty()) {
-                steps.add(amount);
-            }
-            steps.add(pin.isEmpty() ? "56891" : pin);
+        String channelCode = ProviderUtils.channelCodeFor(provider);
+        if (channelCode == null) {
+            Notify.eventError(TAG, "Rejected " + id + ": unsupported/missing provider");
+            if (!manual) WithdrawalManager.onWithdrawalRejected(id, "unsupported_or_missing_provider");
+            finishCurrent(2000);
+            return;
         }
+        Notify.event(TAG, "Provider " + provider + " -> channel " + channelCode);
 
-        String channelCode = nextRequest.optString("channelCode", "*247#");
+        // ---- Build steps with dynamic params + runtime PIN ----
+        List<String> steps = buildSteps(request, manual, id);
+        if (steps == null) {
+            // Missing required field (recipient/amount/PIN). Reject safely.
+            Notify.eventError(TAG, "Rejected " + id + ": missing required field");
+            if (!manual) WithdrawalManager.onWithdrawalRejected(id, "missing_required_field");
+            finishCurrent(2000);
+            return;
+        }
+        Notify.event(TAG, "Built " + steps.size() + " USSD step(s) for " + id);
+
+        final String dialCode = channelCode;
+        final String resolvedProvider = provider;
+        final List<String> dialSteps = steps;
 
         new Handler(Looper.getMainLooper()).post(() -> {
-            Log.d(TAG, "Dialing USSD code: " + channelCode);
-            if (dialUssd(appContext, channelCode)) {
-                UssdAccessibilityService.startSequence(id, steps, new UssdAccessibilityService.OnSequenceCompleteListener() {
+            Notify.event(TAG, "Dialing USSD: " + dialCode);
+            if (dialUssd(appContext, dialCode)) {
+                UssdAccessibilityService.startSequence(id, dialSteps, new UssdAccessibilityService.OnSequenceCompleteListener() {
                     @Override
-                    public void onComplete(String finishedId) {
-                        Log.d(TAG, "Finished sequence for: " + finishedId);
-
-                        // Only try to remove if it's a real withdrawal (non-manual)
+                    public void onComplete(String finishedId, String finalMessage) {
+                        Notify.event(TAG, "USSD finished: " + finishedId);
                         if (!finishedId.startsWith("manual_")) {
-                            WithdrawalManager.removeWithdrawal(finishedId);
+                            reportResult(finishedId, request, resolvedProvider, finalMessage);
                         }
-
-                        isRunning = false;
-                        new Handler(Looper.getMainLooper()).postDelayed(UssdManager::processNext, 2000);
+                        finishCurrent(2000);
                     }
 
                     @Override
                     public void onError(String failedId, String errorMessage) {
-                        Log.e(TAG, "USSD automation failed for: " + failedId + " - " + errorMessage);
-                        isRunning = false;
-                        new Handler(Looper.getMainLooper()).postDelayed(UssdManager::processNext, 2000);
+                        Notify.eventError(TAG, "USSD failed: " + errorMessage);
+                        if (!failedId.startsWith("manual_")) {
+                            // No final message to report; keep retryable (bounded attempts).
+                            WithdrawalManager.onWithdrawalRetryable(failedId, "ussd_error");
+                        }
+                        finishCurrent(2000);
                     }
                 });
             } else {
-                isRunning = false;
-                processNext();
+                Notify.eventError(TAG, "Failed to launch dialer for " + dialCode);
+                if (!manual) WithdrawalManager.onWithdrawalRetryable(id, "dial_failed");
+                finishCurrent(0);
             }
         });
+    }
+
+    /**
+     * Resolves the normalized provider from the withdraw-requests doc.
+     * The backend uses "bank_name" (top-level and inside payload), e.g. "bkash" / "nagad".
+     */
+    private static String resolveProvider(JSONObject request) {
+        String provider = ProviderUtils.normalizeProvider(request.optString("provider", ""));
+        if (!provider.isEmpty()) return provider;
+
+        provider = ProviderUtils.normalizeProvider(request.optString("bank_name", ""));
+        if (!provider.isEmpty()) return provider;
+
+        JSONObject payload = request.optJSONObject("payload");
+        if (payload != null) {
+            provider = ProviderUtils.normalizeProvider(payload.optString("bank_name", ""));
+            if (!provider.isEmpty()) return provider;
+        }
+
+        // Last resort: infer from an explicit channelCode if one was ever supplied.
+        return ProviderUtils.providerFromChannelCode(request.optString("channelCode", ""));
+    }
+
+    /** Builds the ordered USSD input steps, or null if a required dynamic field is missing. */
+    private static List<String> buildSteps(JSONObject request, boolean manual, String id) {
+        // Any doc-provided "steps" are deliberately ignored (they may embed a PIN);
+        // steps are always rebuilt from individual fields + the runtime PIN.
+        String firstEntry = request.optString("firstEntry", "1");
+        if (firstEntry.isEmpty()) firstEntry = "1"; // menu selection, not a financial value
+
+        JSONObject payload = request.optJSONObject("payload");
+        String recipientRaw = payload != null ? payload.optString("account_number", "") : "";
+        String amount = payload != null ? payload.optString("amount", "") : "";
+        if (amount.isEmpty()) {
+            amount = request.optString("amount", ""); // backend also sends amount at top level
+        }
+        String recipient = trimFirstTwoDigits(recipientRaw);
+
+        String pin;
+        if (manual) {
+            pin = request.optString("pin", "");
+        } else {
+            // Runtime-only PIN: never from the API/persisted/logged. Prefer a per-item PIN if the
+            // backend ever supplies one, otherwise fall back to the session agent PIN.
+            pin = WithdrawalManager.getSessionPin(id);
+            if (pin.isEmpty()) {
+                pin = WithdrawalManager.getRuntimePin();
+            }
+        }
+
+        if (recipient.isEmpty()) {
+            Notify.eventError(TAG, "Missing recipient for " + id);
+            return null;
+        }
+        if (amount.isEmpty()) {
+            Notify.eventError(TAG, "Missing amount for " + id);
+            return null;
+        }
+        if (pin == null || pin.isEmpty()) {
+            // PIN is runtime-only; if unavailable (e.g. after restart) we cannot proceed.
+            Notify.eventError(TAG, "Missing runtime PIN for " + id + " - set it via setWithdrawPin");
+            return null;
+        }
+
+        List<String> steps = new ArrayList<>();
+        steps.add(firstEntry);
+        steps.add(recipient);
+        steps.add(amount);
+        steps.add(pin); // never logged
+        return steps;
+    }
+
+    /** Builds and POSTs the withdrawal result; removal/retry is decided in the API callback. */
+    private static void reportResult(final String id, JSONObject request, String provider, String finalMessage) {
+        JSONObject payload = request.optJSONObject("payload");
+        String amount = payload != null ? payload.optString("amount", "") : "";
+        String receiver = payload != null ? payload.optString("account_number", "") : ""; // raw receiver number
+        // TODO(backend): confirm the doc field that holds the agent/sender number.
+        String sender = request.optString("sender", "");
+        String deviceId = appContext != null ? DeviceUtils.getDeviceId(appContext) : "";
+        String trxId = extractTrxId(finalMessage);
+        String receivedAtIso = nowIso();
+        String status = ResultStatusMapper.mapStatus(finalMessage);
+        Notify.event(TAG, "Submitting withdrawal result: status=" + status);
+
+        ApiSender.createWithdrawalResult(
+                appContext, id, trxId, deviceId, finalMessage, amount, provider,
+                sender, receiver, receivedAtIso, status,
+                (success, httpCode, serverMessage) -> {
+                    if (httpCode == 401) {
+                        // Auth lost; queue already stopped. Keep item for retry after re-login.
+                        WithdrawalManager.onWithdrawalRetryable(id, "result_unauthorized");
+                    } else if (success) {
+                        WithdrawalManager.onWithdrawalFinished(id);
+                    } else if (httpCode == 400 || httpCode == 403 || httpCode == 422) {
+                        // Client/terminal error: payload won't succeed on retry -> drop it.
+                        WithdrawalManager.onWithdrawalFinished(id);
+                    } else {
+                        // 429 / 5xx / network (httpCode 0): retry later.
+                        WithdrawalManager.onWithdrawalRetryable(id, "result_api_" + httpCode);
+                    }
+                }
+        );
+    }
+
+    private static void finishCurrent(long delayMs) {
+        currentRequest = null;
+        isRunning = false;
+        new Handler(Looper.getMainLooper()).postDelayed(UssdManager::processNext, delayMs);
+    }
+
+    private static String extractTrxId(String message) {
+        if (message == null) return "";
+        Matcher m = TRX_PATTERN.matcher(message);
+        return m.find() ? m.group(1) : "";
+    }
+
+    private static String nowIso() {
+        SimpleDateFormat fmt = new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US);
+        fmt.setTimeZone(TimeZone.getTimeZone("UTC"));
+        return fmt.format(new Date());
     }
 
     private static boolean dialUssd(Context context, String code) {
@@ -175,7 +304,7 @@ public class UssdManager {
             context.startActivity(intent);
             return true;
         } catch (Exception e) {
-            Log.e(TAG, "Failed to dial USSD", e);
+            Log.e(TAG, "Failed to dial USSD: " + e.getClass().getSimpleName());
             return false;
         }
     }
