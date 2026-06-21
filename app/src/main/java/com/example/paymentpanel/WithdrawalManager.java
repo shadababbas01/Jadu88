@@ -11,7 +11,9 @@ import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
@@ -47,7 +49,11 @@ public class WithdrawalManager {
             URL url = new URL(API_URL);
             HttpURLConnection conn = (HttpURLConnection) url.openConnection();
             conn.setRequestMethod("GET");
-            conn.setRequestProperty("Authorization", "Bearer " + ApiSender.getAuthToken());
+            String token = ApiSender.getAuthToken();
+            conn.setRequestProperty(
+                    "Authorization",
+                    "Bearer " + token
+            );
             conn.setConnectTimeout(5000);
             conn.setReadTimeout(5000);
 
@@ -55,26 +61,32 @@ public class WithdrawalManager {
 
             int responseCode = conn.getResponseCode();
 
+            Log.d(TAG, "responseCode: " + responseCode);
+
             if (responseCode == 429) {
                 Log.e(TAG, "429 Too Many Requests, sleeping for 60s");
                 Thread.sleep(60000);
                 return;
             }
 
-            BufferedReader in = new BufferedReader(new InputStreamReader(conn.getInputStream()));
-            StringBuilder response = new StringBuilder();
-            String line;
-            while ((line = in.readLine()) != null) response.append(line);
-            in.close();
+            if (responseCode == HttpURLConnection.HTTP_OK) {
+                BufferedReader in = new BufferedReader(new InputStreamReader(conn.getInputStream()));
+                StringBuilder response = new StringBuilder();
+                String line;
+                while ((line = in.readLine()) != null) response.append(line);
+                in.close();
 
-            String responseString = response.toString();
-            Log.d(TAG, "Response: " + responseString);
+                String responseString = response.toString();
+                Log.d(TAG, "Response: " + responseString);
 
-            JSONObject jsonResponse = new JSONObject(responseString);
-            if (jsonResponse.optBoolean("status") && jsonResponse.has("data")) {
-                JSONArray docs = jsonResponse.getJSONObject("data").optJSONArray("docs");
-                if (docs != null) {
-                    saveWithdrawals(docs);
+                JSONObject jsonResponse = new JSONObject(responseString);
+                if (jsonResponse.optBoolean("status") && jsonResponse.has("data")) {
+                    JSONArray docs = jsonResponse.getJSONObject("data").optJSONArray("docs");
+                    if (docs != null) {
+                        saveWithdrawals(docs);
+                        // Trigger automation for new items
+                        UssdManager.addToQueue(getWithdrawalList());
+                    }
                 }
             }
 
@@ -85,6 +97,7 @@ public class WithdrawalManager {
     }
 
     private static void saveWithdrawals(JSONArray docs) {
+        if (appContext == null) return;
         SharedPreferences prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         Map<String, JSONObject> map = getWithdrawalMap();
         for (int i = 0; i < docs.length(); i++) {
@@ -98,8 +111,9 @@ public class WithdrawalManager {
         prefs.edit().putString(KEY_WITHDRAWALS, updatedArray.toString()).apply();
     }
 
-    private static Map<String, JSONObject> getWithdrawalMap() {
+    public static Map<String, JSONObject> getWithdrawalMap() {
         Map<String, JSONObject> map = new HashMap<>();
+        if (appContext == null) return map;
         SharedPreferences prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
         String json = prefs.getString(KEY_WITHDRAWALS, "[]");
         try {
@@ -114,7 +128,12 @@ public class WithdrawalManager {
         return map;
     }
 
+    public static List<JSONObject> getWithdrawalList() {
+        return new ArrayList<>(getWithdrawalMap().values());
+    }
+
     public static void removeWithdrawal(String id) {
+        if (appContext == null) return;
         Map<String, JSONObject> map = getWithdrawalMap();
         if (map.containsKey(id)) {
             map.remove(id);
@@ -122,5 +141,11 @@ public class WithdrawalManager {
             prefs.edit().putString(KEY_WITHDRAWALS, new JSONArray(map.values()).toString()).apply();
             Log.d(TAG, "Removed withdrawal with _id: " + id);
         }
+    }
+    
+    public static void clearWithdrawals() {
+        if (appContext == null) return;
+        SharedPreferences prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        prefs.edit().remove(KEY_WITHDRAWALS).apply();
     }
 }

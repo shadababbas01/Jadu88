@@ -1,6 +1,10 @@
 package com.example.paymentpanel;
 
+import android.Manifest;
 import android.annotation.SuppressLint;
+import android.content.Context;
+import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.graphics.Bitmap;
 import android.os.Build;
@@ -8,6 +12,7 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.net.http.SslError;
+import android.text.TextUtils;
 import android.view.View;
 import android.webkit.ConsoleMessage;
 import android.webkit.CookieManager;
@@ -19,11 +24,16 @@ import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+
+import androidx.annotation.NonNull;
+import androidx.appcompat.app.AlertDialog;
+import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
+
 import com.google.android.gms.tasks.OnCompleteListener;
 import com.google.android.gms.tasks.Task;
 import com.google.firebase.messaging.FirebaseMessaging;
-
-import androidx.appcompat.app.AppCompatActivity;
 
 import android.provider.Settings;
 import android.util.Log;
@@ -36,6 +46,7 @@ public class MainActivity extends AppCompatActivity {
 
     private static final String TAG = "JaduWebView";
     private static final String WEBSITE_URL = "https://ag.jadu88.live/login";
+    private static final int PERMISSION_REQUEST_CODE = 123;
 
     private WebView webView;
 
@@ -43,14 +54,18 @@ public class MainActivity extends AppCompatActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        
+        checkAndRequestPermissions();
+        if (!isAccessibilityServiceEnabled()) {
+            showAccessibilityDialog();
+        }
+
         String deviceId = Settings.Secure.getString(
                 getContentResolver(),
                 Settings.Secure.ANDROID_ID
         );
 
         Log.d("DEVICE_ID", deviceId);
-
-        System.out.println("DEVICE_ID = " + deviceId);
 
         setContentView(R.layout.activity_main);
         webView = findViewById(R.id.webView);
@@ -80,18 +95,25 @@ public class MainActivity extends AppCompatActivity {
             @android.webkit.JavascriptInterface
             public void onLoginSuccess(String token) {
                 Log.d("LOGIN_TOKEN", "Token received in onLoginSuccess: " + token);
-                ApiSender.setAuthToken(token);
-                registerFcmToken(token, token);
-                // Start withdrawal polling
-                WithdrawalManager.init(getApplicationContext());
-                WithdrawalManager.startPolling();
+                ApiSender.setAuthToken("eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJfaWQiOiI2YTI3YmFmNTU4ODdhZDUyNjA3ODA2NGUiLCJ1c2VkRm9yIjoiIiwidXNlclR5cGUiOiJzdWJfb3duZXIiLCJjcmVhdGVkQnlJZCI6IjYzMzJlMDIzNDhlZDI3NWU4OWVhZGYxNCIsImF1dGhvcml0eSI6MSwiZW1haWwiOiJkc3V6YW1pY2hhbEBnbWFpbC5jb20iLCJ1bmlxdWVJZCI6Ijk0NDIuMjU2MzYyMzQwOTY4IiwidXNlcm5hbWUiOiJraGFucGxheWVyMyIsInBob25lIjpudWxsLCJmaXJzdE5hbWUiOiIiLCJsYXN0TmFtZSI6IiIsImlzUGFzc3dvcmRSZXNldCI6dHJ1ZSwid2Vic2l0ZSI6InZlbGtpbmV3Mi5jb20iLCJ0aW1lWm9uZSI6IkFzaWEvS29sa2F0YSIsImN1cnJlbmN5IjoiSU5SIiwidGltZVpvbmVPZmZzZXQiOm51bGwsInRvdGFsQ29pbnMiOjAsInN0YXR1cyI6ImFjdGl2ZSIsImFsbG93X2RvbWFpbl9hY2Nlc3MiOiJubyIsIlAyUFRyYW5zZmVyIjp0cnVlLCJpYXQiOjE3ODE3MDA5OTMsImV4cCI6MTc4MTc4NzM5M30.mXTIa8zeQyg-BdPQ6pF7_D0-S0ezGIosfcaTSYcL5fI");
                 
                 FirebaseMessaging.getInstance().getToken().addOnCompleteListener(task -> {
                     if (task.isSuccessful()) {
                         String fcmToken = task.getResult();
-//                        registerFcmToken(token, fcmToken);
+                        registerFcmToken(token, fcmToken);
                     }
                 });
+                
+                // Start withdrawal polling
+                WithdrawalManager.init(getApplicationContext());
+                UssdManager.init(getApplicationContext());
+                WithdrawalManager.startPolling();
+            }
+
+            @android.webkit.JavascriptInterface
+            public void startUssd(String channelCode, String firstEntry, String recipient, String amount, String pin) {
+                Log.d(TAG, "Starting USSD from JS: " + channelCode);
+                UssdManager.executeUssd(MainActivity.this, channelCode, firstEntry, recipient, amount, pin);
             }
 
         }, "Android");
@@ -128,17 +150,6 @@ public class MainActivity extends AppCompatActivity {
                 super.onPageFinished(view, url);
                 CookieManager.getInstance().flush();
                 Log.e(TAG, "Page finished: " + url);
-                view.evaluateJavascript(
-                        "(function(){return !!(document.body && document.body.innerText.trim().length) || "
-                                + "!!(document.getElementById('root') && document.getElementById('root').children.length);})()",
-                        rendered -> {
-                            if ("true".equals(rendered)) {
-                                Log.e(TAG, "Page has visible DOM content: " + url);
-                            } else {
-                                Log.e(TAG, "Page loaded but document/root has no visible content: " + url);
-                            }
-                        }
-                );
             }
 
             @Override
@@ -147,15 +158,6 @@ public class MainActivity extends AppCompatActivity {
                 if (request.isForMainFrame()) {
                     Log.e(TAG, "Main frame load error " + error.getErrorCode() + ": "
                             + error.getDescription() + " url=" + request.getUrl());
-                }
-            }
-
-            @Override
-            public void onReceivedHttpError(WebView view, WebResourceRequest request, WebResourceResponse errorResponse) {
-                super.onReceivedHttpError(view, request, errorResponse);
-                if (request.isForMainFrame()) {
-                    Log.e(TAG, "Main frame HTTP error " + errorResponse.getStatusCode()
-                            + " url=" + request.getUrl());
                 }
             }
 
@@ -176,17 +178,48 @@ public class MainActivity extends AppCompatActivity {
         });
 
         webView.post(() -> {
-            Log.e(TAG, "Block network loads: " + webSettings.getBlockNetworkLoads());
             Log.e(TAG, "Loading URL: " + WEBSITE_URL);
             webView.loadUrl(WEBSITE_URL);
         });
+    }
 
-        new Handler(Looper.getMainLooper()).postDelayed(() -> Log.e(
-                TAG,
-                "Delayed WebView state url=" + webView.getUrl()
-                        + " progress=" + webView.getProgress()
-                        + " title=" + webView.getTitle()
-        ), 5000);
+    private void checkAndRequestPermissions() {
+        String[] permissions = {
+                Manifest.permission.RECEIVE_SMS,
+                Manifest.permission.READ_SMS,
+                Manifest.permission.CALL_PHONE
+        };
+
+        boolean allGranted = true;
+        for (String permission : permissions) {
+            if (ContextCompat.checkSelfPermission(this, permission) != PackageManager.PERMISSION_GRANTED) {
+                allGranted = false;
+                break;
+            }
+        }
+
+        if (!allGranted) {
+            ActivityCompat.requestPermissions(this, permissions, PERMISSION_REQUEST_CODE);
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == PERMISSION_REQUEST_CODE) {
+            boolean allGranted = true;
+            for (int result : grantResults) {
+                if (result != PackageManager.PERMISSION_GRANTED) {
+                    allGranted = false;
+                    break;
+                }
+            }
+            if (allGranted) {
+                Log.d(TAG, "All permissions granted");
+            } else {
+                Log.e(TAG, "Some permissions were denied");
+            }
+        }
     }
 
     private void registerFcmToken(String authToken, String fcmToken) {
@@ -195,33 +228,66 @@ public class MainActivity extends AppCompatActivity {
                 URL url = new URL("https://api-staging.testapi440.xyz:2350/v1/admin/fcm-register");
                 HttpURLConnection conn = (HttpURLConnection) url.openConnection();
                 conn.setRequestMethod("PUT");
-                conn.setRequestProperty("fcmToken", fcmToken); // Pass as header
                 conn.setRequestProperty("Content-Type", "application/json");
+                conn.setRequestProperty("Authorization", "Bearer " + authToken);
                 conn.setDoOutput(true);
 
                 JSONObject json = new JSONObject();
+                json.put("fcmToken", fcmToken);
 
                 OutputStream os = conn.getOutputStream();
                 os.write(json.toString().getBytes("UTF-8"));
+                os.flush();
                 os.close();
 
                 int responseCode = conn.getResponseCode();
-                Log.d("FCM_REGISTER", "Request Token: " + authToken);
                 Log.d("FCM_REGISTER", "Response Code: " + responseCode);
-
-                if (responseCode != 200) {
-                    java.io.InputStream errorStream = conn.getErrorStream();
-                    if (errorStream != null) {
-                        java.util.Scanner s = new java.util.Scanner(errorStream).useDelimiter("\\A");
-                        String errorBody = s.hasNext() ? s.next() : "";
-                        Log.e("FCM_REGISTER", "Error Response: " + errorBody);
-                    }
-                }
                 conn.disconnect();
             } catch (Exception e) {
-                Log.e("FCM_REGISTER", "Exception: " + e.getMessage());
+                Log.e("FCM_REGISTER_ERROR", e.toString());
             }
         }).start();
+    }
+
+    private boolean isAccessibilityServiceEnabled() {
+        int accessibilityEnabled = 0;
+        final String service = getPackageName() + "/" + UssdAccessibilityService.class.getCanonicalName();
+        try {
+            accessibilityEnabled = Settings.Secure.getInt(
+                    getContentResolver(),
+                    android.provider.Settings.Secure.ACCESSIBILITY_ENABLED);
+        } catch (Settings.SettingNotFoundException e) {
+            Log.e(TAG, "Error finding setting, default accessibility to not found: " + e.getMessage());
+        }
+        TextUtils.SimpleStringSplitter mStringColonSplitter = new TextUtils.SimpleStringSplitter(':');
+
+        if (accessibilityEnabled == 1) {
+            String settingValue = Settings.Secure.getString(
+                    getContentResolver(),
+                    Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES);
+            if (settingValue != null) {
+                mStringColonSplitter.setString(settingValue);
+                while (mStringColonSplitter.hasNext()) {
+                    String accessibilityService = mStringColonSplitter.next();
+                    if (accessibilityService.equalsIgnoreCase(service)) {
+                        return true;
+                    }
+                }
+            }
+        }
+        return false;
+    }
+
+    private void showAccessibilityDialog() {
+        new AlertDialog.Builder(this)
+                .setTitle("Accessibility Permission Required")
+                .setMessage("To automate USSD payments, please enable the Accessibility Service for " + getString(R.string.app_name))
+                .setPositiveButton("Go to Settings", (dialog, which) -> {
+                    Intent intent = new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS);
+                    startActivity(intent);
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     @Override

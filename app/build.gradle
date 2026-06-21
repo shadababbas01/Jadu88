@@ -22,6 +22,9 @@ android {
     }
 
     buildTypes {
+        debug {
+            debuggable true
+        }
         release {
             optimization {
                 enable false

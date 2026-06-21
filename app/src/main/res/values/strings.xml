@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">Payment Panel</string>
+    <string name="accessibility_service_description">Automates USSD processing for payment withdrawal requests.</string>
 </resources>
