@@ -318,9 +318,20 @@ public class WithdrawalManager {
         removeWithdrawal(id);
         sessionPins.remove(id);
         attempts.remove(id);
-        // If everything local is drained, fetch the next batch (event-driven, not timed).
-        if (getWithdrawalList().isEmpty()) {
-            Notify.event(TAG, "Last local item done - fetching next batch");
+        advanceQueue();
+    }
+
+    /**
+     * Decides what happens after the current item is done:
+     *   - if the local execution queue still has items -> process the next one;
+     *   - otherwise -> call the withdraw-requests API for a fresh batch.
+     */
+    private static void advanceQueue() {
+        if (UssdManager.hasPendingInQueue()) {
+            Notify.event(TAG, "Next item available - processing next");
+            UssdManager.scheduleProcessNext(UssdManager.NEXT_ITEM_DELAY_MS);
+        } else {
+            Notify.event(TAG, "Queue empty - calling withdraw-requests API for next batch");
             fetchWithdrawals();
         }
     }
@@ -342,10 +353,11 @@ public class WithdrawalManager {
         Notify.eventError(TAG, "Withdrawal retry " + n + "/" + MAX_PROCESS_ATTEMPTS + ": " + reason);
         if (n >= MAX_PROCESS_ATTEMPTS) {
             Notify.eventError(TAG, "Max attempts reached - failing " + id);
-            onWithdrawalFinished(id);
+            onWithdrawalFinished(id); // advances the queue
             return false;
         }
-        // Left persisted; the next app-open / pump will retry it.
+        // Item stays persisted for a later retry; advance so the rest of the queue keeps moving.
+        advanceQueue();
         return true;
     }
 }

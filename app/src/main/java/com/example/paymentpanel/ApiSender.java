@@ -117,8 +117,8 @@ public class ApiSender {
                 conn.setRequestMethod("PUT");
                 conn.setRequestProperty("Content-Type", "application/json");
                 conn.setRequestProperty("Authorization", "Bearer " + token);
-                conn.setConnectTimeout(8000);
-                conn.setReadTimeout(8000);
+                conn.setConnectTimeout(15000);
+                conn.setReadTimeout(15000);
                 conn.setDoOutput(true);
 
                 JSONObject json = new JSONObject();
@@ -236,63 +236,93 @@ public class ApiSender {
 
         Notify.event(TAG, "Calling create-withdrawal API (status=" + status + ")...");
 
+        // Build the body once. The USSD sequence has ALREADY completed, so on a network/timeout
+        // failure we retry ONLY this HTTP submission (never the USSD), to avoid re-dialing and
+        // double-processing the withdrawal.
+        final JSONObject json = new JSONObject();
+        try {
+            json.put("trxId", trxId == null ? "" : trxId);
+            json.put("deviceId", deviceId == null ? "" : deviceId);
+            json.put("rawMessage", rawMessage == null ? "" : rawMessage);
+            json.put("amount", parseAmount(amount));
+            json.put("provider", provider == null ? "" : provider);
+            json.put("sender", sender == null ? "" : sender);
+            json.put("receiver", receiver == null ? "" : receiver);
+            json.put("receivedAt", receivedAtIso == null ? "" : receivedAtIso);
+            json.put("transactionType", "withdraw");
+            json.put("withdrawalId", withdrawalId == null ? "" : withdrawalId);
+            json.put("status", status == null ? ResultStatusMapper.PENDING : status);
+        } catch (Exception e) {
+            Log.e(TAG, "create-withdrawal body build failed: " + e.getClass().getSimpleName());
+        }
+        final String payload = json.toString();
+
         new Thread(() -> {
-            HttpURLConnection conn = null;
-            try {
-                URL url = new URL(Config.createWithdrawalUrl());
-                conn = (HttpURLConnection) url.openConnection();
-                conn.setRequestMethod("POST");
-                conn.setRequestProperty("Content-Type", "application/json");
-                conn.setRequestProperty("Authorization", "Bearer " + token);
-                conn.setConnectTimeout(8000);
-                conn.setReadTimeout(8000);
-                conn.setDoOutput(true);
+            final int MAX_TRIES = 3;
+            String lastError = "Unknown";
 
-                JSONObject json = new JSONObject();
-                json.put("trxId", trxId == null ? "" : trxId);
-                json.put("deviceId", deviceId == null ? "" : deviceId);
-                json.put("rawMessage", rawMessage == null ? "" : rawMessage);
-                json.put("amount", parseAmount(amount));
-                json.put("provider", provider == null ? "" : provider);
-                json.put("sender", sender == null ? "" : sender);
-                json.put("receiver", receiver == null ? "" : receiver);
-                json.put("receivedAt", receivedAtIso == null ? "" : receivedAtIso);
-                json.put("transactionType", "withdrawal");
-                json.put("withdrawalId", withdrawalId == null ? "" : withdrawalId);
-                json.put("status", status == null ? ResultStatusMapper.PENDING : status);
+            for (int attempt = 1; attempt <= MAX_TRIES; attempt++) {
+                HttpURLConnection conn = null;
+                try {
+                    URL url = new URL(Config.createWithdrawalUrl());
+                    conn = (HttpURLConnection) url.openConnection();
+                    conn.setRequestMethod("POST");
+                    conn.setRequestProperty("Content-Type", "application/json");
+                    conn.setRequestProperty("Authorization", "Bearer " + token);
+                    // Critical write: allow more time than the read-only endpoints (server may be
+                    // slow on a cold first call right after install/login).
+                    conn.setConnectTimeout(20000);
+                    conn.setReadTimeout(20000);
+                    conn.setDoOutput(true);
 
-                writeBody(conn, json.toString());
+                    writeBody(conn, payload);
 
-                int code = conn.getResponseCode();
-                Log.d(TAG, "create-withdrawal response code: " + code + " status=" + status);
+                    int code = conn.getResponseCode();
+                    Log.d(TAG, "create-withdrawal response code: " + code + " status=" + status
+                            + " (attempt " + attempt + "/" + MAX_TRIES + ")");
 
-                String body = readBody(conn, code);
-                String serverMessage = extractMessage(body);
+                    String body = readBody(conn, code);
+                    String serverMessage = extractMessage(body);
 
-                if (code == 401) {
-                    handleUnauthorized();
-                    toast(appContext, "Session expired - please log in again");
-                    if (callback != null) callback.onResult(false, code, serverMessage);
-                    return;
+                    // Got a definitive HTTP response -> report it and STOP (no more retries).
+                    if (code == 401) {
+                        handleUnauthorized();
+                        toast(appContext, "Session expired - please log in again");
+                    } else if (code >= 200 && code < 300) {
+                        toast(appContext, serverMessage != null ? serverMessage : "Withdrawal result submitted");
+                    } else {
+                        toast(appContext, "Submit failed (" + code + ")"
+                                + (serverMessage != null ? ": " + serverMessage : ""));
+                    }
+                    boolean ok = code >= 200 && code < 300;
+                    if (callback != null) callback.onResult(ok, code, serverMessage);
+                    return; // definitive response: done
+
+                } catch (Exception e) {
+                    lastError = e.getClass().getSimpleName();
+                    Log.e(TAG, "create-withdrawal attempt " + attempt + "/" + MAX_TRIES
+                            + " failed: " + lastError + " - " + e.getMessage());
+                    // Retry ONLY the submission (USSD already done). Brief backoff between tries.
+                    if (attempt < MAX_TRIES) {
+                        Notify.event(TAG, "Retrying create-withdrawal (" + (attempt + 1) + "/" + MAX_TRIES + ")...");
+                        try {
+                            Thread.sleep(2000);
+                        } catch (InterruptedException ie) {
+                            Thread.currentThread().interrupt();
+                        }
+                    }
+                } finally {
+                    if (conn != null) conn.disconnect();
                 }
-
-                boolean ok = code >= 200 && code < 300;
-                if (ok) {
-                    toast(appContext, serverMessage != null ? serverMessage : "Withdrawal result submitted");
-                } else {
-                    toast(appContext, "Submit failed (" + code + ")"
-                            + (serverMessage != null ? ": " + serverMessage : ""));
-                }
-                if (callback != null) callback.onResult(ok, code, serverMessage);
-
-            } catch (Exception e) {
-                Log.e(TAG, "create-withdrawal failed: " + e.getClass().getSimpleName());
-                toast(appContext, "Network error submitting result");
-                // httpCode 0 == network/timeout -> caller should keep the item retryable.
-                if (callback != null) callback.onResult(false, 0, e.getClass().getSimpleName());
-            } finally {
-                if (conn != null) conn.disconnect();
             }
+
+            // Exhausted all in-place retries on network/timeout.
+            Log.e(TAG, "create-withdrawal gave up after " + MAX_TRIES + " attempts: " + lastError);
+            // Surface the failure mode (SocketTimeoutException=timeout, ConnectException=refused,
+            // UnknownHostException=DNS, SSLHandshakeException=TLS).
+            toast(appContext, "Network error submitting result: " + lastError);
+            // httpCode 0 == network/timeout -> caller keeps the item retryable.
+            if (callback != null) callback.onResult(false, 0, lastError);
         }).start();
     }
 
@@ -347,7 +377,9 @@ public class ApiSender {
     }
 
     private static void toast(final Context context, final String message) {
-        if (context == null || message == null) return;
+        if (message == null) return;
+        Log.d(Notify.TOAST_TAG, message); // mirror every toast under the shared TOAST tag
+        if (context == null) return;
         MAIN.post(() -> Toast.makeText(context, message, Toast.LENGTH_LONG).show());
     }
 }

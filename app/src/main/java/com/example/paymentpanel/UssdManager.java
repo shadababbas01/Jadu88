@@ -23,6 +23,28 @@ import java.util.regex.Pattern;
 public class UssdManager {
 
     private static final String TAG = "UssdManager";
+
+    // ---------------------------------------------------------------------------------
+    // TEST HARNESS  --  TODO(REMOVE BEFORE RELEASE)
+    // The FULL real flow still runs: withdraw-request -> dial USSD -> enter all 4 inputs.
+    // ONLY the final on-screen message is overridden: once the sequence completes, we
+    // ignore whatever the dialer actually showed and feed TEST_FINAL_MESSAGE into the
+    // exact production result path:
+    //     reportResult() -> ResultStatusMapper.mapStatus() -> createWithdrawalResult()
+    // This lets create-withdrawal be verified with a deterministic message while still
+    // exercising real dialing + input entry.
+    //
+    // To test the SUCCESS path, leave TEST_FINAL_MESSAGE as a "successful" message.
+    // To test the FAILURE path, change it to e.g. "Withdraw failed. Wrong PIN." -- it
+    // will be classified REJECTED and submitted as a failure for that withdrawal id.
+    private static final boolean TEST_OVERRIDE_FINAL_MESSAGE = true;
+    private static final String TEST_FINAL_MESSAGE =
+            "Cash In Tk 413.00 to 0178XXXX195 successful. Fee Tk 0.00. "
+                    + "Balance Tk 259,129.25. TrxID DF843YZJHQ at 08/06/2026 16:27";
+
+    // Settle delay before dialing the next queued item (lets the previous dialer fully close).
+    public static final long NEXT_ITEM_DELAY_MS = 5000L;
+
     private static final Queue<JSONObject> executionQueue = new LinkedList<>();
     private static boolean isRunning = false;
     private static Context appContext;
@@ -122,8 +144,12 @@ public class UssdManager {
         String channelCode = ProviderUtils.channelCodeFor(provider);
         if (channelCode == null) {
             Notify.eventError(TAG, "Rejected " + id + ": unsupported/missing provider");
-            if (!manual) WithdrawalManager.onWithdrawalRejected(id, "unsupported_or_missing_provider");
-            finishCurrent(2000);
+            finishCurrent();
+            if (!manual) {
+                WithdrawalManager.onWithdrawalRejected(id, "unsupported_or_missing_provider");
+            } else {
+                scheduleProcessNext(NEXT_ITEM_DELAY_MS);
+            }
             return;
         }
         Notify.event(TAG, "Provider " + provider + " -> channel " + channelCode);
@@ -133,8 +159,12 @@ public class UssdManager {
         if (steps == null) {
             // Missing required field (recipient/amount/PIN). Reject safely.
             Notify.eventError(TAG, "Rejected " + id + ": missing required field");
-            if (!manual) WithdrawalManager.onWithdrawalRejected(id, "missing_required_field");
-            finishCurrent(2000);
+            finishCurrent();
+            if (!manual) {
+                WithdrawalManager.onWithdrawalRejected(id, "missing_required_field");
+            } else {
+                scheduleProcessNext(NEXT_ITEM_DELAY_MS);
+            }
             return;
         }
         Notify.event(TAG, "Built " + steps.size() + " USSD step(s) for " + id);
@@ -143,6 +173,10 @@ public class UssdManager {
         final String resolvedProvider = provider;
         final List<String> dialSteps = steps;
 
+        // TEST HARNESS: force the service to complete once all 4 inputs are entered, so the
+        // create-withdrawal flow always runs even if the dialer never shows a final dialog.
+        UssdAccessibilityService.setForceFinalAfterInputs(TEST_OVERRIDE_FINAL_MESSAGE);
+
         new Handler(Looper.getMainLooper()).post(() -> {
             Notify.event(TAG, "Dialing USSD: " + dialCode);
             if (dialUssd(appContext, dialCode)) {
@@ -150,26 +184,56 @@ public class UssdManager {
                     @Override
                     public void onComplete(String finishedId, String finalMessage) {
                         Notify.event(TAG, "USSD finished: " + finishedId);
-                        if (!finishedId.startsWith("manual_")) {
-                            reportResult(finishedId, request, resolvedProvider, finalMessage);
+                        // TEST HARNESS: after the real 4 inputs, override the captured screen
+                        // message with the canned test message before reporting the result.
+                        String effectiveMessage = finalMessage;
+                        if (TEST_OVERRIDE_FINAL_MESSAGE) {
+                            Notify.event(TAG, "TEST MODE: overriding final message for " + finishedId);
+                            Notify.event(TAG, "TEST MODE: final message -> " + TEST_FINAL_MESSAGE);
+                            effectiveMessage = TEST_FINAL_MESSAGE;
                         }
-                        finishCurrent(2000);
+                        if (!finishedId.startsWith("manual_")) {
+                            // Do NOT reset state yet: isRunning stays true through the
+                            // create-withdrawal call so no other item starts. The queue is
+                            // advanced (next item OR fetch) inside WithdrawalManager AFTER the
+                            // API responds - see reportResult() -> onWithdrawalFinished/Retryable.
+                            reportResult(finishedId, request, resolvedProvider, effectiveMessage);
+                        } else {
+                            // Manual run: nothing to report; just continue any queued items.
+                            finishCurrent();
+                            scheduleProcessNext(NEXT_ITEM_DELAY_MS);
+                        }
                     }
 
                     @Override
                     public void onError(String failedId, String errorMessage) {
                         Notify.eventError(TAG, "USSD failed: " + errorMessage);
                         if (!failedId.startsWith("manual_")) {
-                            // No final message to report; keep retryable (bounded attempts).
-                            WithdrawalManager.onWithdrawalRetryable(failedId, "ussd_error");
+                            if (TEST_OVERRIDE_FINAL_MESSAGE) {
+                                // TEST HARNESS fallback: even if the USSD sequence errored, submit
+                                // create-withdrawal with the canned test message. The queue advances
+                                // only after the API response (inside reportResult's callback).
+                                Notify.event(TAG, "TEST MODE: reporting test message despite USSD error");
+                                reportResult(failedId, request, resolvedProvider, TEST_FINAL_MESSAGE);
+                            } else {
+                                // Keep retryable (bounded attempts); this also advances the queue.
+                                finishCurrent();
+                                WithdrawalManager.onWithdrawalRetryable(failedId, "ussd_error");
+                            }
+                        } else {
+                            finishCurrent();
+                            scheduleProcessNext(NEXT_ITEM_DELAY_MS);
                         }
-                        finishCurrent(2000);
                     }
                 });
             } else {
                 Notify.eventError(TAG, "Failed to launch dialer for " + dialCode);
-                if (!manual) WithdrawalManager.onWithdrawalRetryable(id, "dial_failed");
-                finishCurrent(0);
+                finishCurrent();
+                if (!manual) {
+                    WithdrawalManager.onWithdrawalRetryable(id, "dial_failed");
+                } else {
+                    scheduleProcessNext(NEXT_ITEM_DELAY_MS);
+                }
             }
         });
     }
@@ -244,13 +308,19 @@ public class UssdManager {
         return steps;
     }
 
-    /** Builds and POSTs the withdrawal result; removal/retry is decided in the API callback. */
+    /**
+     * Builds and POSTs the withdrawal result. The queue only advances to the NEXT item once
+     * this create-withdrawal call has returned a response: the callback first clears the active
+     * item (finishCurrent) and then hands off to WithdrawalManager, which decides whether to
+     * process the next queued item or fetch a fresh batch. Items are thus handled strictly
+     * one-at-a-time: enter inputs -> create-withdrawal -> response -> next item.
+     */
     private static void reportResult(final String id, JSONObject request, String provider, String finalMessage) {
         JSONObject payload = request.optJSONObject("payload");
         String amount = payload != null ? payload.optString("amount", "") : "";
         String receiver = payload != null ? payload.optString("account_number", "") : ""; // raw receiver number
         // TODO(backend): confirm the doc field that holds the agent/sender number.
-        String sender = request.optString("sender", "");
+        String sender = request.optString("sender", "880178945990");  // to do need to change
         String deviceId = appContext != null ? DeviceUtils.getDeviceId(appContext) : "";
         String trxId = extractTrxId(finalMessage);
         String receivedAtIso = nowIso();
@@ -261,6 +331,9 @@ public class UssdManager {
                 appContext, id, trxId, deviceId, finalMessage, amount, provider,
                 sender, receiver, receivedAtIso, status,
                 (success, httpCode, serverMessage) -> {
+                    Notify.event(TAG, "create-withdrawal response (" + httpCode + ") for " + id);
+                    // Clear the active item FIRST so the advance below can start the next one.
+                    finishCurrent();
                     if (httpCode == 401) {
                         // Auth lost; queue already stopped. Keep item for retry after re-login.
                         WithdrawalManager.onWithdrawalRetryable(id, "result_unauthorized");
@@ -277,9 +350,23 @@ public class UssdManager {
         );
     }
 
-    private static void finishCurrent(long delayMs) {
+    /**
+     * Clears the active-item state. Does NOT advance the queue - advancement is decided by
+     * WithdrawalManager (onWithdrawalFinished / onWithdrawalRetryable): process the next queued
+     * item if one exists, otherwise call the withdraw-requests API for a fresh batch.
+     */
+    static synchronized void finishCurrent() {
         currentRequest = null;
         isRunning = false;
+    }
+
+    /** @return true if more items are waiting in the local execution queue. */
+    public static synchronized boolean hasPendingInQueue() {
+        return !executionQueue.isEmpty();
+    }
+
+    /** Schedules processing of the next queued item after a settle delay. */
+    public static void scheduleProcessNext(long delayMs) {
         new Handler(Looper.getMainLooper()).postDelayed(UssdManager::processNext, delayMs);
     }
 

@@ -6,7 +6,10 @@ package com.example.paymentpanel;
  * Rules:
  *   - Failure hints take precedence (a message that contains both must NOT be auto-approved).
  *   - Only clearly successful messages map to APPROVED.
- *   - Anything uncertain maps to PENDING (never APPROVED).
+ *   - A non-empty message that is neither a clear success nor a known failure is treated as
+ *     a FAILURE (REJECTED). Per product rule: "if any other message appears, send failure."
+ *   - Only an EMPTY/absent message (no dialog captured at all) stays PENDING, so the queue
+ *     can retry rather than wrongly report a failure.
  */
 public final class ResultStatusMapper {
 
@@ -29,7 +32,11 @@ public final class ResultStatusMapper {
             "has been sent", "sent to", "confirmed", "trxid", "txnid"
     };
 
-    /** Uncertain -> PENDING (never APPROVED). */
+    /**
+     * Empty message -> PENDING (nothing captured; let the queue retry).
+     * Clear success -> APPROVED. Everything else (failure hints OR any other
+     * non-empty message) -> REJECTED.
+     */
     public static String mapStatus(String rawMessage) {
         if (rawMessage == null || rawMessage.trim().isEmpty()) {
             return PENDING;
@@ -46,6 +53,7 @@ public final class ResultStatusMapper {
                 return APPROVED;
             }
         }
-        return PENDING;
+        // Non-empty but unrecognized -> treat as failure, never silently approve.
+        return REJECTED;
     }
 }

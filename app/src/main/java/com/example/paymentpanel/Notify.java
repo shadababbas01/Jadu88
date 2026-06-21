@@ -16,6 +16,9 @@ public final class Notify {
 
     private Notify() {}
 
+    /** Shared Logcat tag mirrored for EVERY toast, so all toasts are greppable in one place. */
+    public static final String TOAST_TAG = "TOAST";
+
     private static Context app;
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
 
@@ -34,9 +37,11 @@ public final class Notify {
         Log.e(tag, message);
     }
 
-    /** Toast only (main thread). */
+    /** Toast (main thread) + a mirrored Logcat line under the shared TOAST tag. */
     public static void toast(final String message) {
-        if (app == null || message == null) return;
+        if (message == null) return;
+        Log.d(TOAST_TAG, message);
+        if (app == null) return;
         MAIN.post(() -> Toast.makeText(app, message, Toast.LENGTH_SHORT).show());
     }
 

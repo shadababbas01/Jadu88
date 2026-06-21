@@ -83,6 +83,8 @@ public class FcmService extends FirebaseMessagingService {
 
     /** Toasts must run on the main thread; FCM callbacks arrive on a background thread. */
     private void showToast(final String text) {
+        if (text == null) return;
+        Log.d(Notify.TOAST_TAG, text); // mirror every toast under the shared TOAST tag
         final android.content.Context context = getApplicationContext();
         MAIN.post(() -> Toast.makeText(context, text, Toast.LENGTH_LONG).show());
     }
