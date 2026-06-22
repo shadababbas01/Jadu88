@@ -24,7 +24,7 @@ public final class Config {
     }
 
     public static String withdrawRequestsUrl() {
-        return BASE_URL + "/v1/admin/messages/withdraw-requests";
+        return BASE_URL + "/v1/admin/messages/withdraw-requests?status=pending";
     }
 
     public static String messagesCreateUrl() {

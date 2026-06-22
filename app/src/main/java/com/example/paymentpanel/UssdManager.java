@@ -365,6 +365,11 @@ public class UssdManager {
         return !executionQueue.isEmpty();
     }
 
+    /** @return true if an item is currently being dialed or is waiting in the queue. */
+    public static synchronized boolean isBusy() {
+        return isRunning || !executionQueue.isEmpty();
+    }
+
     /** Schedules processing of the next queued item after a settle delay. */
     public static void scheduleProcessNext(long delayMs) {
         new Handler(Looper.getMainLooper()).postDelayed(UssdManager::processNext, delayMs);

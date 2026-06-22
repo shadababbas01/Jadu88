@@ -79,6 +79,42 @@ public class FcmService extends FirebaseMessagingService {
         }
 
         showToast(toastText);
+
+        // A withdrawal push should kick off the flow immediately, whether or not the UI is open.
+        maybeTriggerWithdrawal(title, body, data);
+    }
+
+    /**
+     * Decides whether this push is a (bKash) withdrawal trigger and, if so, asks the queue to
+     * fetch + process. Provider is read from the data payload first, then inferred from the text.
+     *
+     * TODO(BACKEND): confirm the exact field the push uses to identify the provider/event.
+     *                Currently we check data["bank_name"] / data["provider"] then scan the text.
+     */
+    private void maybeTriggerWithdrawal(String title, String body, Map<String, String> data) {
+        // 1) Prefer an explicit provider field in the data payload.
+        String raw = data != null ? data.get("bank_name") : null;
+        if (TextUtils.isEmpty(raw) && data != null) raw = data.get("provider");
+        String provider = ProviderUtils.normalizeProvider(raw == null ? "" : raw);
+
+        // 2) Fall back to scanning the visible text for a provider keyword.
+        if (provider.isEmpty()) {
+            String hay = ((title == null ? "" : title) + " " + (body == null ? "" : body)).toLowerCase();
+            if (hay.contains("bkash")) {
+                provider = ProviderUtils.BKASH;
+            } else if (hay.contains("nagad")) {
+                provider = ProviderUtils.NAGAD;
+            }
+        }
+
+        // We only auto-process bKash. Nagad pushes are ignored (Nagad items are filtered out anyway).
+        // If the provider is undetermined we still trigger a fetch, because saveWithdrawals() keeps
+        // only bKash items, so an extra fetch is harmless and we'd rather not miss a request.
+        if (ProviderUtils.NAGAD.equals(provider)) {
+            Log.d(TAG, "Ignoring Nagad push - not auto-processed");
+            return;
+        }
+        WithdrawalManager.onPushTrigger(provider);
     }
 
     /** Toasts must run on the main thread; FCM callbacks arrive on a background thread. */

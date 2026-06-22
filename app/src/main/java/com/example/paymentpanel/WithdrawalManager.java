@@ -81,6 +81,33 @@ public class WithdrawalManager {
         pump();
     }
 
+    /**
+     * Entry point for an FCM push that signals a new withdrawal request (e.g. bKash).
+     * Triggers an immediate fetch regardless of whether the UI is in the foreground.
+     *
+     * LIMITATION (by design): the auth token and runtime PIN live only in memory, so after a
+     * cold start (process killed) we cannot auto-process — the user must log in again first.
+     * In that case this logs and no-ops rather than failing silently.
+     *
+     * @param normalizedProvider the provider this push is for ("" if it could not be determined).
+     */
+    public static void onPushTrigger(String normalizedProvider) {
+        if (!ApiSender.hasToken()) {
+            Notify.eventError(TAG, "Push received but not logged in - cannot process until login");
+            return;
+        }
+        // Ignore pushes that arrive mid-processing: a withdrawal is being dialed or already queued.
+        // The current batch will fetch again on its own once the queue drains (advanceQueue()).
+        if (UssdManager.isBusy()) {
+            Notify.event(TAG, "Push ignored - already processing a withdrawal");
+            return;
+        }
+        started.set(true);
+        String tag = normalizedProvider == null || normalizedProvider.isEmpty() ? "unknown" : normalizedProvider;
+        Notify.event(TAG, "Push trigger (" + tag + ") - fetching withdraw-requests");
+        fetchWithdrawals();
+    }
+
     /** Called when the app is opened/resumed. Fetches only if already logged in. */
     public static void onAppResumed() {
         if (!ApiSender.hasToken()) {
@@ -224,6 +251,27 @@ public class WithdrawalManager {
     // Persistence (PIN/steps stripped before saving; deduped by _id)
     // ---------------------------------------------------------------------------------
 
+    /**
+     * Resolves the normalized provider from a withdraw-requests doc, matching
+     * {@link UssdManager}'s resolution order: "provider", then top-level "bank_name",
+     * then payload "bank_name", then a channel-code fallback. Empty if unsupported.
+     */
+    private static String resolveProvider(JSONObject doc) {
+        String provider = ProviderUtils.normalizeProvider(doc.optString("provider", ""));
+        if (!provider.isEmpty()) return provider;
+
+        provider = ProviderUtils.normalizeProvider(doc.optString("bank_name", ""));
+        if (!provider.isEmpty()) return provider;
+
+        JSONObject payload = doc.optJSONObject("payload");
+        if (payload != null) {
+            provider = ProviderUtils.normalizeProvider(payload.optString("bank_name", ""));
+            if (!provider.isEmpty()) return provider;
+        }
+
+        return ProviderUtils.providerFromChannelCode(doc.optString("channelCode", ""));
+    }
+
     private static void saveWithdrawals(JSONArray docs) {
         if (appContext == null) return;
         SharedPreferences prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
@@ -232,6 +280,19 @@ public class WithdrawalManager {
             JSONObject doc = docs.optJSONObject(i);
             if (doc == null || !doc.has("_id")) continue;
             String id = doc.optString("_id");
+
+            // Only save bKash items; skip Nagad (and any other provider) entirely.
+            String provider = resolveProvider(doc);
+            if (!ProviderUtils.BKASH.equals(provider)) {
+                Notify.log(TAG, "Skipping non-bKash item (" + provider + "): " + id);
+                continue;
+            }
+            // // Only save nagad items; skip Nagad (and any other provider) entirely.
+            // String provider = resolveProvider(doc);
+            // if (!ProviderUtils.nagad.equals(provider)) {
+            //     Notify.log(TAG, "Skipping non-nagad item (" + provider + "): " + id);
+            //     continue;
+            // }
 
             // Capture PIN into the runtime-only store, then strip secrets before persisting.
             String pin = doc.optString("pin", "");
