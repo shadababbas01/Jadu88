@@ -13,9 +13,12 @@ import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -29,14 +32,17 @@ import java.util.concurrent.atomic.AtomicBoolean;
  * When the API returns no pending items, we simply stop until the next app-open.
  *
  * Security:
- *   - The login token lives only in memory (see ApiSender); after a process death the app is
- *     "not logged in", so app-resume will not fetch until the user logs in again.
- *   - The PIN is runtime-only: captured in memory, never persisted, never logged.
+ *   - The login token and provider PINs are restored only through Keystore-backed managers.
+ *   - Provider PINs are never copied into the persisted withdrawal documents or logs.
  */
 public class WithdrawalManager {
 
     private static final String PREFS_NAME = "WithdrawalPrefs";
     private static final String KEY_WITHDRAWALS = "withdrawals";
+    // Permanent (never auto-cleared) record of withdrawal _ids whose USSD sequence already
+    // produced a definitive final response. Prevents re-dialing (and risking a real duplicate
+    // transaction) if the backend re-serves the same _id after a failed result submission.
+    private static final String KEY_DIALED_IDS = "dialed_withdrawal_ids";
     private static final String TAG = "WithdrawalManager";
 
     private static final int MAX_PROCESS_ATTEMPTS = 3; // USSD-level retries before terminal-fail
@@ -45,18 +51,6 @@ public class WithdrawalManager {
 
     private static final AtomicBoolean started = new AtomicBoolean(false);
     private static final AtomicBoolean fetchInFlight = new AtomicBoolean(false);
-
-    // Runtime-only PIN store (never persisted, never logged), keyed by withdrawal _id.
-    private static final Map<String, String> sessionPins = new ConcurrentHashMap<>();
-    // Single runtime "agent PIN" used when the backend does not supply a per-item PIN.
-    private static volatile String runtimePin = "";
-
-    // ===========================================================================
-    // TEST-ONLY: temporary fallback PIN so the USSD dialer can be verified end-to-end
-    // while the real runtime PIN source (Android.setWithdrawPin) is wired up.
-    // TODO(REMOVE BEFORE RELEASE): delete TEST_PIN and the fallback in getRuntimePin().
-    // ===========================================================================
-    private static final String TEST_PIN = "56891";
 
     // USSD-level attempt counters, keyed by withdrawal _id.
     private static final Map<String, Integer> attempts = new ConcurrentHashMap<>();
@@ -76,6 +70,10 @@ public class WithdrawalManager {
             Notify.log(TAG, "start() ignored: no auth token");
             return;
         }
+        if (!PaymentSettingsManager.get().areAllProvidersConfigured()) {
+            Notify.eventError(TAG, "Configure bKash and Nagad payment settings before processing");
+            return;
+        }
         boolean firstStart = started.compareAndSet(false, true);
         Notify.event(TAG, firstStart ? "Withdrawal queue started" : "Queue already running - refreshing");
         pump();
@@ -85,15 +83,15 @@ public class WithdrawalManager {
      * Entry point for an FCM push that signals a new withdrawal request (e.g. bKash).
      * Triggers an immediate fetch regardless of whether the UI is in the foreground.
      *
-     * LIMITATION (by design): the auth token and runtime PIN live only in memory, so after a
-     * cold start (process killed) we cannot auto-process — the user must log in again first.
-     * In that case this logs and no-ops rather than failing silently.
-     *
      * @param normalizedProvider the provider this push is for ("" if it could not be determined).
      */
     public static void onPushTrigger(String normalizedProvider) {
         if (!ApiSender.hasToken()) {
             Notify.eventError(TAG, "Push received but not logged in - cannot process until login");
+            return;
+        }
+        if (!PaymentSettingsManager.get().areAllProvidersConfigured()) {
+            Notify.eventError(TAG, "Payment settings are required before processing withdrawals");
             return;
         }
         // Ignore pushes that arrive mid-processing: a withdrawal is being dialed or already queued.
@@ -122,6 +120,7 @@ public class WithdrawalManager {
     /** Called on 401. Stops the queue until a fresh login. */
     public static void onUnauthorized() {
         started.set(false);
+        UssdManager.clearPendingQueue();
         Notify.eventError(TAG, "Unauthorized (401) - login required, queue stopped");
         // Do NOT clear the persisted pending list; it will be retried after re-login.
     }
@@ -192,6 +191,9 @@ public class WithdrawalManager {
                     return;
                 }
 
+                // The operator may have logged out while this request was in flight.
+                if (!started.get() || !ApiSender.hasToken()) return;
+
                 String responseString = readBody(conn);
                 int seen = parseAndStore(responseString);
                 if (seen < 0) {
@@ -200,6 +202,7 @@ public class WithdrawalManager {
                 }
 
                 List<JSONObject> pending = getWithdrawalList();
+                if (!started.get() || !ApiSender.hasToken()) return;
                 if (!pending.isEmpty()) {
                     Notify.event(TAG, "Fetched " + seen + " item(s), queuing " + pending.size());
                     UssdManager.addToQueue(pending);
@@ -281,24 +284,14 @@ public class WithdrawalManager {
             if (doc == null || !doc.has("_id")) continue;
             String id = doc.optString("_id");
 
-            // Only save bKash items; skip Nagad (and any other provider) entirely.
+            // Persist both supported withdrawal providers; reject unknown providers.
             String provider = resolveProvider(doc);
-            if (!ProviderUtils.BKASH.equals(provider)) {
-                Notify.log(TAG, "Skipping non-bKash item (" + provider + "): " + id);
+            if (!ProviderUtils.isSupported(provider)) {
+                Notify.log(TAG, "Skipping unsupported provider (" + provider + "): " + id);
                 continue;
             }
-            // // Only save nagad items; skip Nagad (and any other provider) entirely.
-            // String provider = resolveProvider(doc);
-            // if (!ProviderUtils.nagad.equals(provider)) {
-            //     Notify.log(TAG, "Skipping non-nagad item (" + provider + "): " + id);
-            //     continue;
-            // }
 
-            // Capture PIN into the runtime-only store, then strip secrets before persisting.
-            String pin = doc.optString("pin", "");
-            if (!pin.isEmpty()) {
-                sessionPins.put(id, pin);
-            }
+            // Provider PINs come only from encrypted device settings.
             doc.remove("pin");
             doc.remove("steps"); // pre-built steps may embed the PIN; we rebuild at process time
 
@@ -347,27 +340,23 @@ public class WithdrawalManager {
     }
 
     // ---------------------------------------------------------------------------------
-    // PIN access (runtime-only)
+    // Duplicate-dial guard (permanent; survives logout/removal of the pending withdrawal)
     // ---------------------------------------------------------------------------------
 
-    /** Returns the runtime-only per-item PIN, or "" if not available this session. */
-    public static String getSessionPin(String id) {
-        String pin = sessionPins.get(id);
-        return pin == null ? "" : pin;
+    /** True once this withdrawal's USSD sequence already produced a definitive final response. */
+    public static boolean wasAlreadyDialed(String id) {
+        if (appContext == null) return false;
+        SharedPreferences prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        return prefs.getStringSet(KEY_DIALED_IDS, Collections.emptySet()).contains(id);
     }
 
-    /** Sets the session "agent PIN" used for all auto-processed withdrawals. Never persisted/logged. */
-    public static void setRuntimePin(String pin) {
-        runtimePin = pin == null ? "" : pin;
-        Notify.event(TAG, "Withdraw PIN set (present=" + !runtimePin.isEmpty() + ")");
-    }
-
-    public static String getRuntimePin() {
-        if (!runtimePin.isEmpty()) {
-            return runtimePin;
-        }
-        // TEST-ONLY fallback. TODO(REMOVE BEFORE RELEASE): return "" here instead.
-        return TEST_PIN;
+    /** Permanently remembers that this withdrawal's USSD sequence already completed. */
+    public static void markDialed(String id) {
+        if (appContext == null) return;
+        SharedPreferences prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        Set<String> ids = new HashSet<>(prefs.getStringSet(KEY_DIALED_IDS, Collections.emptySet()));
+        ids.add(id);
+        prefs.edit().putStringSet(KEY_DIALED_IDS, ids).apply();
     }
 
     // ---------------------------------------------------------------------------------
@@ -377,7 +366,6 @@ public class WithdrawalManager {
     /** Item reached a terminal state (result API succeeded, or terminal failure recorded). */
     public static void onWithdrawalFinished(String id) {
         removeWithdrawal(id);
-        sessionPins.remove(id);
         attempts.remove(id);
         advanceQueue();
     }
@@ -388,6 +376,7 @@ public class WithdrawalManager {
      *   - otherwise -> call the withdraw-requests API for a fresh batch.
      */
     private static void advanceQueue() {
+        if (!started.get() || !ApiSender.hasToken()) return;
         if (UssdManager.hasPendingInQueue()) {
             Notify.event(TAG, "Next item available - processing next");
             UssdManager.scheduleProcessNext(UssdManager.NEXT_ITEM_DELAY_MS);
@@ -401,6 +390,22 @@ public class WithdrawalManager {
     public static void onWithdrawalRejected(String id, String reason) {
         Notify.eventError(TAG, "Withdrawal rejected: " + reason + " (" + id + ")");
         onWithdrawalFinished(id);
+    }
+
+    /** Pauses without deleting the current item when secure provider settings need attention. */
+    public static void onConfigurationRequired(String id, String reason) {
+        started.set(false);
+        UssdManager.clearPendingQueue();
+        Notify.eventError(TAG, reason + " Withdrawal paused: " + id);
+    }
+
+    /** Clears user-bound local work when the operator explicitly logs out. */
+    public static void onLogout() {
+        started.set(false);
+        fetchInFlight.set(false);
+        attempts.clear();
+        UssdManager.cancelAll();
+        clearWithdrawals();
     }
 
     /**

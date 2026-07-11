@@ -1,5 +1,7 @@
 package com.example.paymentpanel;
 
+import java.util.Locale;
+
 /**
  * Maps a final on-screen USSD/transaction message to a terminal status.
  *
@@ -22,8 +24,8 @@ public final class ResultStatusMapper {
     // Checked first. Conservative: if any of these appear, we reject rather than risk a false approval.
     private static final String[] FAILURE_HINTS = {
             "invalid", "incorrect", "wrong pin", "wrong", "insufficient", "not enough",
-            "fail", "failed", "cancel", "cancelled", "canceled", "timeout", "timed out",
-            "reject", "rejected", "declined", "decline", "unable", "error", "not allowed",
+            "fail", "failed",  "cancelled", "canceled", "timeout", "timed out",
+            "reject", "rejected", "declined", "unable", "error", "not allowed",
             "limit exceeded", "exceeded", "blocked", "expired", "try again"
     };
 
@@ -41,7 +43,7 @@ public final class ResultStatusMapper {
         if (rawMessage == null || rawMessage.trim().isEmpty()) {
             return PENDING;
         }
-        String m = rawMessage.toLowerCase();
+        String m = rawMessage.toLowerCase(Locale.ROOT);
 
         for (String hint : FAILURE_HINTS) {
             if (m.contains(hint)) {

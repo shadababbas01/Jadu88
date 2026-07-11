@@ -10,7 +10,7 @@ package com.example.paymentpanel;
  * Never ship "localhost".
  *
  * All admin endpoints are assumed to live on the same host:port. Change BASE_URL only.
- * TODO: move BASE_URL into BuildConfig / remote config per build flavor.
+ * BASE_URL remains the project's single environment switch for all admin endpoints.
  */
 public final class Config {
 
@@ -18,6 +18,10 @@ public final class Config {
 
     // Single configurable host:port for every admin API.
     public static volatile String BASE_URL = "https://api-staging.testapi440.xyz:2350";
+
+    public static String loginUrl() {
+        return BASE_URL + "/v1/admin/login";
+    }
 
     public static String fcmRegisterUrl() {
         return BASE_URL + "/v1/admin/fcm-register";

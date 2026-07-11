@@ -1,5 +1,7 @@
 package com.example.paymentpanel;
 
+import java.util.Locale;
+
 /**
  * Provider normalization and USSD channel-code mapping.
  *
@@ -25,7 +27,7 @@ public final class ProviderUtils {
         if (raw == null) {
             return "";
         }
-        String p = raw.trim().toLowerCase();
+        String p = raw.trim().toLowerCase(Locale.ROOT);
         switch (p) {
             case "bkash":
                 return BKASH;
@@ -39,10 +41,10 @@ public final class ProviderUtils {
     /** Maps a normalized provider to its USSD channel code, or null if unsupported. */
     public static String channelCodeFor(String normalizedProvider) {
         if (BKASH.equals(normalizedProvider)) {
-            return "*99#";
+            return "*247#";
         }
         if (NAGAD.equals(normalizedProvider)) {
-            return "*99#";
+            return "*167#";
         }
         return null;
     }

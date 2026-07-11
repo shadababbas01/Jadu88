@@ -30,16 +30,9 @@ public class UssdAccessibilityService extends AccessibilityService {
         void onError(String id, String errorMessage);
     }
 
-    // TEST HARNESS: after the last input is entered, force the sequence to complete (so the
-    // result/create-withdrawal flow always runs) instead of waiting for a final dialog that
-    // some dialers/devices never expose to accessibility. TODO(REMOVE BEFORE RELEASE).
-    private static final long FINAL_FORCE_DELAY_MS = 6000L;
-    private static boolean forceFinalAfterInputs = false;
-
     private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
     private static final Runnable POLL_RUNNABLE = UssdAccessibilityService::pollAutomation;
     private static final Runnable TIMEOUT_RUNNABLE = UssdAccessibilityService::checkTimeout;
-    private static final Runnable FORCE_FINAL_RUNNABLE = UssdAccessibilityService::forceFinalResponse;
 
     private static UssdAccessibilityService serviceInstance;
     private static OnSequenceCompleteListener completionListener;
@@ -54,11 +47,6 @@ public class UssdAccessibilityService extends AccessibilityService {
     private static boolean waitingForNextPrompt = false;
     // Raw text of the final response dialog, captured before we dismiss it.
     private static String lastFinalMessage = "";
-
-    /** TEST HARNESS toggle: force completion after the last input. */
-    public static void setForceFinalAfterInputs(boolean force) {
-        forceFinalAfterInputs = force;
-    }
 
     public static void startSequence(String id, List<String> inputs, OnSequenceCompleteListener listener) {
         currentAutomationId = id;
@@ -78,6 +66,29 @@ public class UssdAccessibilityService extends AccessibilityService {
 
         schedulePolling(0L);
         scheduleTimeout();
+    }
+
+    /** Stops the active automation without reporting completion or retrying the transaction. */
+    public static void cancelSequence() {
+        MAIN_HANDLER.post(() -> {
+            MAIN_HANDLER.removeCallbacks(POLL_RUNNABLE);
+            MAIN_HANDLER.removeCallbacks(TIMEOUT_RUNNABLE);
+            phase = Phase.IDLE;
+            completionListener = null;
+            currentAutomationId = null;
+            ussdInputs.clear();
+            currentStep = 0;
+            stepDeadlineMs = 0L;
+            lastHandledWindowId = -1;
+            nextPromptReadyAtMs = 0L;
+            promptSignalSeen = false;
+            waitingForNextPrompt = false;
+            lastFinalMessage = "";
+            if (serviceInstance != null) {
+                serviceInstance.performGlobalAction(GLOBAL_ACTION_BACK);
+            }
+            Notify.log(TAG, "USSD automation cancelled");
+        });
     }
 
     @Override
@@ -153,26 +164,36 @@ public class UssdAccessibilityService extends AccessibilityService {
                 return;
             }
 
-            if (!hasInputField) {
-                // 1) Save the final on-screen message (success or failure - both end up here).
-                String message = extractVisibleText(root);
-                if (message != null && !message.isEmpty()) {
-                    lastFinalMessage = message;
-                }
-                Notify.event(TAG, "Final USSD message: " + lastFinalMessage);
-
-                // 2) Complete the sequence -> fires onComplete -> calls the create-withdrawal API.
-                completeAutomation();
-
-                // 3) Dismiss the dialog by tapping OK/Okay. Best-effort: we already saved the
-                //    message and called the API, so we complete even if no button is present.
-                if (tapOkButton(root)) {
-                    Notify.event(TAG, "Dismissed final message (OK tapped)");
-                } else {
-                    Notify.log(TAG, "No OK/Okay button found; message already saved & reported");
-                }
-                return;
+            // All steps (including the PIN) have already been entered, so whatever prompt is
+            // showing now is the final result - even if the provider's dialog still shows an
+            // input field (e.g. Nagad keeps one open for its "0. Main Menu" prompt after a
+            // successful cash-out, instead of closing to a plain OK dialog like bKash does).
+            // 1) Save the final on-screen message (success or failure - both end up here).
+            String message = extractVisibleText(root);
+            if (message != null && !message.isEmpty()) {
+                lastFinalMessage = message;
             }
+            Notify.event(TAG, "Final USSD response captured");
+
+            // 2) Complete the sequence -> fires onComplete -> calls the create-withdrawal API.
+            completeAutomation();
+
+            // 3) Dismiss the dialog. Best-effort: we already saved the message and called the
+            //    API, so we complete even if no matching button is present.
+            if (hasInputField) {
+                // An input field is still present -> tapping Send would submit it and could
+                // advance into another menu; Cancel just closes the session cleanly.
+                if (tapCancelButton(root)) {
+                    Notify.event(TAG, "Dismissed final message (Cancel tapped)");
+                } else {
+                    Notify.log(TAG, "No Cancel button found; message already saved & reported");
+                }
+            } else if (tapOkButton(root)) {
+                Notify.event(TAG, "Dismissed final message (OK tapped)");
+            } else {
+                Notify.log(TAG, "No OK/Okay button found; message already saved & reported");
+            }
+            return;
         }
 
         schedulePolling(POLL_INTERVAL_MS);
@@ -196,7 +217,6 @@ public class UssdAccessibilityService extends AccessibilityService {
             stepDeadlineMs = System.currentTimeMillis() + PROMPT_TIMEOUT_MS;
             Log.d(TAG, "Waiting for final USSD response");
             scheduleTimeout();
-            if (forceFinalAfterInputs) scheduleForcedFinal();
             return;
         }
 
@@ -235,38 +255,9 @@ public class UssdAccessibilityService extends AccessibilityService {
         } else {
             phase = Phase.WAITING_FOR_FINAL_RESPONSE;
             Log.d(TAG, "Waiting for final USSD response");
-            if (forceFinalAfterInputs) scheduleForcedFinal();
         }
 
         schedulePolling(POLL_INTERVAL_MS);
-    }
-
-    private static void scheduleForcedFinal() {
-        MAIN_HANDLER.removeCallbacks(FORCE_FINAL_RUNNABLE);
-        MAIN_HANDLER.postDelayed(FORCE_FINAL_RUNNABLE, FINAL_FORCE_DELAY_MS);
-    }
-
-    /**
-     * TEST HARNESS fallback: all inputs are in but no final dialog was cleanly detected.
-     * Capture whatever text is visible (best-effort) and complete so the result flow runs.
-     */
-    private static void forceFinalResponse() {
-        if (phase != Phase.WAITING_FOR_FINAL_RESPONSE) {
-            return;
-        }
-        AccessibilityNodeInfo root = getCurrentRoot();
-        if (root != null) {
-            String message = extractVisibleText(root);
-            if (message != null && !message.isEmpty()) {
-                lastFinalMessage = message;
-            }
-            Notify.event(TAG, "Forcing final result after inputs (no clean dialog detected)");
-            completeAutomation();
-            tapOkButton(root);
-        } else {
-            Notify.event(TAG, "Forcing final result after inputs (no active window)");
-            completeAutomation();
-        }
     }
 
     private static AccessibilityNodeInfo getCurrentRoot() {
@@ -294,10 +285,15 @@ public class UssdAccessibilityService extends AccessibilityService {
         if (node == null) {
             return;
         }
-        CharSequence text = node.getText();
-        if (text != null && text.length() > 0) {
-            if (sb.length() > 0) sb.append(' ');
-            sb.append(text);
+        // Skip clickable nodes (Send/Cancel/OK buttons) - their labels are not part of the
+        // provider's result message and can corrupt status detection (e.g. a "Cancel" button
+        // label making a genuinely successful message match the "cancel" failure keyword).
+        if (!node.isClickable()) {
+            CharSequence text = node.getText();
+            if (text != null && text.length() > 0) {
+                if (sb.length() > 0) sb.append(' ');
+                sb.append(text);
+            }
         }
         for (int i = 0; i < node.getChildCount(); i++) {
             collectText(node.getChild(i), sb);
@@ -359,6 +355,10 @@ public class UssdAccessibilityService extends AccessibilityService {
         });
     }
 
+    private static boolean tapCancelButton(AccessibilityNodeInfo root) {
+        return clickButtonByTexts(root, new String[]{"Cancel", "CANCEL", "বাতিল"});
+    }
+
     private static boolean clickButtonByTexts(AccessibilityNodeInfo root, String[] texts) {
         if (root == null) {
             return false;
@@ -382,7 +382,6 @@ public class UssdAccessibilityService extends AccessibilityService {
         promptSignalSeen = false;
         MAIN_HANDLER.removeCallbacks(POLL_RUNNABLE);
         MAIN_HANDLER.removeCallbacks(TIMEOUT_RUNNABLE);
-        MAIN_HANDLER.removeCallbacks(FORCE_FINAL_RUNNABLE);
 
         if (completionListener != null) {
             OnSequenceCompleteListener listener = completionListener;
@@ -406,7 +405,6 @@ public class UssdAccessibilityService extends AccessibilityService {
         promptSignalSeen = false;
         MAIN_HANDLER.removeCallbacks(POLL_RUNNABLE);
         MAIN_HANDLER.removeCallbacks(TIMEOUT_RUNNABLE);
-        MAIN_HANDLER.removeCallbacks(FORCE_FINAL_RUNNABLE);
 
         String errorMessage = message + " (failedStepIndex=" + failedStepIndex + ")";
         Log.e(TAG, errorMessage);

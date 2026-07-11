@@ -1,8 +1,6 @@
 package com.example.paymentpanel;
 
 import android.content.Context;
-import android.os.Handler;
-import android.os.Looper;
 import android.util.Log;
 import android.widget.Toast;
 
@@ -20,8 +18,6 @@ public final class Notify {
     public static final String TOAST_TAG = "TOAST";
 
     private static Context app;
-    private static final Handler MAIN = new Handler(Looper.getMainLooper());
-
     public static void init(Context context) {
         if (context != null && app == null) {
             app = context.getApplicationContext();
@@ -42,7 +38,7 @@ public final class Notify {
         if (message == null) return;
         Log.d(TOAST_TAG, message);
         if (app == null) return;
-        MAIN.post(() -> Toast.makeText(app, message, Toast.LENGTH_SHORT).show());
+        TopToast.show(app, message, Toast.LENGTH_SHORT);
     }
 
     /** Log (debug) + Toast together — the default for visible events. */

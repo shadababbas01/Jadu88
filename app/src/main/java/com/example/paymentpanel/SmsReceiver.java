@@ -7,6 +7,8 @@ import android.os.Bundle;
 import android.telephony.SmsMessage;
 import android.util.Log;
 
+import java.util.Locale;
+
 public class SmsReceiver extends BroadcastReceiver {
 
     @Override
@@ -17,56 +19,65 @@ public class SmsReceiver extends BroadcastReceiver {
         if (bundle == null) return;
 
         Object[] pdus = (Object[]) bundle.get("pdus");
+        String format = bundle.getString("format");
 
         if (pdus == null) return;
 
+        // A single logical SMS may arrive as multiple concatenated PDU parts in one broadcast;
+        // reassemble them into one message before classifying, otherwise a provider message that
+        // spans a segment boundary gets processed as a truncated fragment (missing TrxID/amount).
+        String senderId = null;
+        StringBuilder fullBody = new StringBuilder();
         for (Object pdu : pdus) {
-
-            SmsMessage sms = SmsMessage.createFromPdu((byte[]) pdu);
-
-            String senderId = sms.getDisplayOriginatingAddress();
-            String rawMessage = sms.getMessageBody();
-
-            Log.d("SMS_SENDER", senderId);
-            Log.d("SMS_RECEIVED", rawMessage);
-
-            if (senderId == null || rawMessage == null) {
-                continue;
+            SmsMessage sms = SmsMessage.createFromPdu((byte[]) pdu, format);
+            if (sms == null) continue;
+            if (senderId == null) {
+                senderId = sms.getDisplayOriginatingAddress();
             }
+            CharSequence part = sms.getMessageBody();
+            if (part != null) {
+                fullBody.append(part);
+            }
+        }
 
-            String msg = rawMessage.toLowerCase();
+        if (senderId == null || fullBody.length() == 0) {
+            return;
+        }
+        String rawMessage = fullBody.toString();
+        String msg = rawMessage.toLowerCase(Locale.ROOT);
 
-            boolean isBkash = senderId.equals("bKash")
-                    && (msg.contains("cash out") || msg.contains("cash in"));
+        // Cash-in confirmations are already reported through the withdrawal-result API
+        // (the USSD flow this app drives is itself a cash-in); skip the audit report here
+        // so the same event isn't reported twice.
+        if (msg.contains("cash in")) {
+            return;
+        }
 
-            boolean isNagad = senderId.equals("NAGAD")
-                    && (msg.contains("cash out received") || msg.contains("cash in successful"));
+        boolean isBkash = senderId.equals("bKash") && msg.contains("cash out");
 
-            if (isBkash || isNagad) {
+        boolean isNagad = senderId.equals("NAGAD") && msg.contains("cash out received");
 
-                SmsData data = SmsParser.parse(rawMessage);
+        if (isBkash || isNagad) {
 
-                String deviceId =
-                        DeviceUtils.getDeviceId(context);
+            SmsData data = SmsParser.parse(rawMessage);
 
-                // 🔥 LOG TOKEN STATUS
-                if (ApiSender.hasToken()) {
-                    Log.d("TOKEN_STATUS", "TOKEN IS AVAILABLE");
+            String deviceId =
+                    DeviceUtils.getDeviceId(context);
 
-                    ApiSender.sendSmsToServer(
-                            data.trxId,
-                            deviceId,
-                            data.rawMessage,
-                            data.amount,
-                            data.provider,
-                            data.sender,
-                            data.transactionType,
-                            data.receivedAt
-                    );
+            if (ApiSender.hasToken()) {
+                ApiSender.sendSmsToServer(
+                        data.trxId,
+                        deviceId,
+                        data.rawMessage,
+                        data.amount,
+                        data.provider,
+                        data.sender,
+                        data.transactionType,
+                        data.receivedAt
+                );
 
-                } else {
-                    Log.e("TOKEN_STATUS", "TOKEN NOT AVAILABLE - SKIPPING API CALL");
-                }
+            } else {
+                Log.e("SmsReceiver", "Auth unavailable; SMS report skipped");
             }
         }
     }

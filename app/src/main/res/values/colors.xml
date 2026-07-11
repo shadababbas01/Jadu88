@@ -2,4 +2,27 @@
 <resources>
     <color name="black">#FF000000</color>
     <color name="white">#FFFFFFFF</color>
+    <color name="brand_teal">#12B58A</color>
+    <color name="brand_teal_dark">#0C9587</color>
+    <color name="header_subtitle">#D9FFF5</color>
+    <color name="screen_background">#F5F9F8</color>
+    <color name="card_background">#FFFFFFFF</color>
+    <color name="card_stroke">#DDE9E6</color>
+    <color name="text_primary">#192725</color>
+    <color name="text_secondary">#657572</color>
+    <color name="error_red">#B3261E</color>
+    <color name="error_background">#FFF0EF</color>
+    <color name="success_green">#087F5B</color>
+    <color name="bkash_pink">#D12053</color>
+    <color name="nagad_orange">#E46C0A</color>
+    <color name="dashboard_black">#050505</color>
+    <color name="dashboard_panel">#E6151515</color>
+    <color name="dashboard_panel_stroke">#484848</color>
+    <color name="dashboard_gold">#FFC42E</color>
+    <color name="dashboard_gold_dark">#D99A00</color>
+    <color name="dashboard_muted">#B8B8B8</color>
+    <color name="dashboard_input">#F7F7F7</color>
+    <color name="dashboard_input_text">#171717</color>
+    <color name="dashboard_input_hint">#666666</color>
+    <color name="dashboard_button_disabled">#5A5138</color>
 </resources>

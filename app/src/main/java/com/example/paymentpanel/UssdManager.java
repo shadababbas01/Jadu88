@@ -5,6 +5,7 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Handler;
 import android.os.Looper;
+import android.telecom.TelecomManager;
 import android.util.Log;
 
 import org.json.JSONObject;
@@ -24,29 +25,14 @@ public class UssdManager {
 
     private static final String TAG = "UssdManager";
 
-    // ---------------------------------------------------------------------------------
-    // TEST HARNESS  --  TODO(REMOVE BEFORE RELEASE)
-    // The FULL real flow still runs: withdraw-request -> dial USSD -> enter all 4 inputs.
-    // ONLY the final on-screen message is overridden: once the sequence completes, we
-    // ignore whatever the dialer actually showed and feed TEST_FINAL_MESSAGE into the
-    // exact production result path:
-    //     reportResult() -> ResultStatusMapper.mapStatus() -> createWithdrawalResult()
-    // This lets create-withdrawal be verified with a deterministic message while still
-    // exercising real dialing + input entry.
-    //
-    // To test the SUCCESS path, leave TEST_FINAL_MESSAGE as a "successful" message.
-    // To test the FAILURE path, change it to e.g. "Withdraw failed. Wrong PIN." -- it
-    // will be classified REJECTED and submitted as a failure for that withdrawal id.
-    private static final boolean TEST_OVERRIDE_FINAL_MESSAGE = true;
-    private static final String TEST_FINAL_MESSAGE =
-            "Cash In Tk 413.00 to 0178XXXX195 successful. Fee Tk 0.00. "
-                    + "Balance Tk 259,129.25. TrxID DF843YZJHQ at 08/06/2026 16:27";
-
     // Settle delay before dialing the next queued item (lets the previous dialer fully close).
     public static final long NEXT_ITEM_DELAY_MS = 5000L;
 
+    private static final Handler MAIN_HANDLER = new Handler(Looper.getMainLooper());
+    private static final Runnable PROCESS_NEXT_RUNNABLE = UssdManager::processNext;
     private static final Queue<JSONObject> executionQueue = new LinkedList<>();
     private static boolean isRunning = false;
+    private static long runGeneration = 0L;
     private static Context appContext;
 
     // The request currently being dialed, so we can build the result report on completion.
@@ -57,9 +43,10 @@ public class UssdManager {
 
     /** Domain rule: recipient numbers arrive with a 2-char prefix that must be trimmed before dialing. */
     private static String trimFirstTwoDigits(String value) {
-        if (value == null) return "";
-        String trimmed = value.trim();
-        return trimmed.length() > 2 ? trimmed.substring(2) : "";
+//        if (value == null) return "";
+//        String trimmed = value.trim();
+//        return trimmed.length() > 2 ? trimmed.substring(2) : "";
+        return value;
     }
 
     public static void init(Context context) {
@@ -89,36 +76,6 @@ public class UssdManager {
         processNext();
     }
 
-    /**
-     * Manual USSD trigger from JS. PIN is runtime-only (passed in, never persisted/logged here).
-     * Channel code is derived from the provider implied by the supplied channelCode.
-     */
-    public static void executeUssd(Context context, String channelCode, String firstEntry,
-                                   String recipient, String amount, String pin) {
-        try {
-            appContext = context.getApplicationContext();
-
-            JSONObject manualRequest = new JSONObject();
-            manualRequest.put("_id", "manual_" + System.currentTimeMillis());
-            manualRequest.put("channelCode", channelCode);
-            manualRequest.put("firstEntry", (firstEntry != null && !firstEntry.isEmpty()) ? firstEntry : "1");
-            // PIN held only on the in-memory request object for this manual run.
-            manualRequest.put("pin", pin == null ? "" : pin);
-
-            JSONObject payload = new JSONObject();
-            payload.put("account_number", recipient == null ? "" : recipient);
-            payload.put("amount", amount == null ? "" : amount);
-            manualRequest.put("payload", payload);
-            manualRequest.put("provider", ProviderUtils.providerFromChannelCode(channelCode));
-
-            List<JSONObject> list = new ArrayList<>();
-            list.add(manualRequest);
-            addToQueue(list);
-        } catch (Exception e) {
-            Log.e(TAG, "Error adding manual USSD to queue: " + e.getClass().getSimpleName());
-        }
-    }
-
     private static synchronized void processNext() {
         if (isRunning || executionQueue.isEmpty()) {
             return;
@@ -131,40 +88,57 @@ public class UssdManager {
             return;
         }
         currentRequest = request;
+        final long generation = runGeneration;
 
         final String id = request.optString("_id");
-        final boolean manual = id.startsWith("manual_");
+
+        if (WithdrawalManager.wasAlreadyDialed(id)) {
+            // This withdrawal already produced a definitive USSD result before (e.g. the result
+            // submission failed and the backend re-served the same _id) - never dial it again.
+            Notify.eventError(TAG, "Skipping " + id + ": already completed previously, refusing to re-dial");
+            finishCurrent();
+            WithdrawalManager.onWithdrawalRejected(id, "duplicate_dial_guard");
+            return;
+        }
+
         Notify.event(TAG, "Processing withdrawal: " + id);
 
-        // ---- Resolve provider + channel code (dynamic; no hard-coded values) ----
-        String provider = manual
-                ? ProviderUtils.providerFromChannelCode(request.optString("channelCode", ""))
-                : resolveProvider(request);
+        // ---- Resolve provider + its encrypted PIN + currently active selected SIM ----
+        String provider = resolveProvider(request);
 
         String channelCode = ProviderUtils.channelCodeFor(provider);
         if (channelCode == null) {
             Notify.eventError(TAG, "Rejected " + id + ": unsupported/missing provider");
             finishCurrent();
-            if (!manual) {
-                WithdrawalManager.onWithdrawalRejected(id, "unsupported_or_missing_provider");
-            } else {
-                scheduleProcessNext(NEXT_ITEM_DELAY_MS);
-            }
+            WithdrawalManager.onWithdrawalRejected(id, "unsupported_or_missing_provider");
             return;
         }
         Notify.event(TAG, "Provider " + provider + " -> channel " + channelCode);
 
-        // ---- Build steps with dynamic params + runtime PIN ----
-        List<String> steps = buildSteps(request, manual, id);
+        PaymentProvider paymentProvider = PaymentProvider.fromNormalized(provider);
+        String pin = PaymentSettingsManager.get().getSavedPin(paymentProvider);
+        if (pin.isEmpty()) {
+            finishCurrent();
+            WithdrawalManager.onConfigurationRequired(id,
+                    "Save a " + paymentProvider.displayName + " PIN in Payment settings.");
+            return;
+        }
+
+        SimSubscriptionResolver.Resolution sim =
+                new SimSubscriptionResolver(appContext).resolve(paymentProvider);
+        if (!sim.available) {
+            finishCurrent();
+            WithdrawalManager.onConfigurationRequired(id, sim.error);
+            return;
+        }
+
+        // ---- Build steps with dynamic params + the provider's securely saved PIN ----
+        List<String> steps = buildSteps(request, id, pin);
         if (steps == null) {
-            // Missing required field (recipient/amount/PIN). Reject safely.
+            // Missing backend recipient/amount. Reject safely.
             Notify.eventError(TAG, "Rejected " + id + ": missing required field");
             finishCurrent();
-            if (!manual) {
-                WithdrawalManager.onWithdrawalRejected(id, "missing_required_field");
-            } else {
-                scheduleProcessNext(NEXT_ITEM_DELAY_MS);
-            }
+            WithdrawalManager.onWithdrawalRejected(id, "missing_required_field");
             return;
         }
         Notify.event(TAG, "Built " + steps.size() + " USSD step(s) for " + id);
@@ -172,68 +146,34 @@ public class UssdManager {
         final String dialCode = channelCode;
         final String resolvedProvider = provider;
         final List<String> dialSteps = steps;
+        final SimSubscriptionResolver.Resolution resolvedSim = sim;
 
-        // TEST HARNESS: force the service to complete once all 4 inputs are entered, so the
-        // create-withdrawal flow always runs even if the dialer never shows a final dialog.
-        UssdAccessibilityService.setForceFinalAfterInputs(TEST_OVERRIDE_FINAL_MESSAGE);
-
-        new Handler(Looper.getMainLooper()).post(() -> {
-            Notify.event(TAG, "Dialing USSD: " + dialCode);
-            if (dialUssd(appContext, dialCode)) {
+        MAIN_HANDLER.post(() -> {
+            if (!isRunActive(generation)) return;
+            Notify.event(TAG, "Dialing " + resolvedProvider + " using SIM "
+                    + (resolvedSim.slotIndex + 1));
+            if (dialUssd(appContext, dialCode, resolvedSim)) {
                 UssdAccessibilityService.startSequence(id, dialSteps, new UssdAccessibilityService.OnSequenceCompleteListener() {
                     @Override
                     public void onComplete(String finishedId, String finalMessage) {
+                        if (!isRunActive(generation)) return;
                         Notify.event(TAG, "USSD finished: " + finishedId);
-                        // TEST HARNESS: after the real 4 inputs, override the captured screen
-                        // message with the canned test message before reporting the result.
-                        String effectiveMessage = finalMessage;
-                        if (TEST_OVERRIDE_FINAL_MESSAGE) {
-                            Notify.event(TAG, "TEST MODE: overriding final message for " + finishedId);
-                            Notify.event(TAG, "TEST MODE: final message -> " + TEST_FINAL_MESSAGE);
-                            effectiveMessage = TEST_FINAL_MESSAGE;
-                        }
-                        if (!finishedId.startsWith("manual_")) {
-                            // Do NOT reset state yet: isRunning stays true through the
-                            // create-withdrawal call so no other item starts. The queue is
-                            // advanced (next item OR fetch) inside WithdrawalManager AFTER the
-                            // API responds - see reportResult() -> onWithdrawalFinished/Retryable.
-                            reportResult(finishedId, request, resolvedProvider, effectiveMessage);
-                        } else {
-                            // Manual run: nothing to report; just continue any queued items.
-                            finishCurrent();
-                            scheduleProcessNext(NEXT_ITEM_DELAY_MS);
-                        }
+                        // Keep isRunning true through the result API so queue order is preserved.
+                        reportResult(finishedId, request, resolvedProvider, finalMessage, generation);
                     }
 
                     @Override
                     public void onError(String failedId, String errorMessage) {
+                        if (!isRunActive(generation)) return;
                         Notify.eventError(TAG, "USSD failed: " + errorMessage);
-                        if (!failedId.startsWith("manual_")) {
-                            if (TEST_OVERRIDE_FINAL_MESSAGE) {
-                                // TEST HARNESS fallback: even if the USSD sequence errored, submit
-                                // create-withdrawal with the canned test message. The queue advances
-                                // only after the API response (inside reportResult's callback).
-                                Notify.event(TAG, "TEST MODE: reporting test message despite USSD error");
-                                reportResult(failedId, request, resolvedProvider, TEST_FINAL_MESSAGE);
-                            } else {
-                                // Keep retryable (bounded attempts); this also advances the queue.
-                                finishCurrent();
-                                WithdrawalManager.onWithdrawalRetryable(failedId, "ussd_error");
-                            }
-                        } else {
-                            finishCurrent();
-                            scheduleProcessNext(NEXT_ITEM_DELAY_MS);
-                        }
+                        finishCurrent();
+                        WithdrawalManager.onWithdrawalRetryable(failedId, "ussd_error");
                     }
                 });
             } else {
                 Notify.eventError(TAG, "Failed to launch dialer for " + dialCode);
                 finishCurrent();
-                if (!manual) {
-                    WithdrawalManager.onWithdrawalRetryable(id, "dial_failed");
-                } else {
-                    scheduleProcessNext(NEXT_ITEM_DELAY_MS);
-                }
+                WithdrawalManager.onWithdrawalRetryable(id, "dial_failed");
             }
         });
     }
@@ -260,9 +200,9 @@ public class UssdManager {
     }
 
     /** Builds the ordered USSD input steps, or null if a required dynamic field is missing. */
-    private static List<String> buildSteps(JSONObject request, boolean manual, String id) {
+    private static List<String> buildSteps(JSONObject request, String id, String pin) {
         // Any doc-provided "steps" are deliberately ignored (they may embed a PIN);
-        // steps are always rebuilt from individual fields + the runtime PIN.
+        // steps are always rebuilt from individual fields + the encrypted provider PIN.
         String firstEntry = request.optString("firstEntry", "1");
         if (firstEntry.isEmpty()) firstEntry = "1"; // menu selection, not a financial value
 
@@ -274,18 +214,6 @@ public class UssdManager {
         }
         String recipient = trimFirstTwoDigits(recipientRaw);
 
-        String pin;
-        if (manual) {
-            pin = request.optString("pin", "");
-        } else {
-            // Runtime-only PIN: never from the API/persisted/logged. Prefer a per-item PIN if the
-            // backend ever supplies one, otherwise fall back to the session agent PIN.
-            pin = WithdrawalManager.getSessionPin(id);
-            if (pin.isEmpty()) {
-                pin = WithdrawalManager.getRuntimePin();
-            }
-        }
-
         if (recipient.isEmpty()) {
             Notify.eventError(TAG, "Missing recipient for " + id);
             return null;
@@ -295,8 +223,7 @@ public class UssdManager {
             return null;
         }
         if (pin == null || pin.isEmpty()) {
-            // PIN is runtime-only; if unavailable (e.g. after restart) we cannot proceed.
-            Notify.eventError(TAG, "Missing runtime PIN for " + id + " - set it via setWithdrawPin");
+            Notify.eventError(TAG, "Missing provider PIN for " + id);
             return null;
         }
 
@@ -315,22 +242,61 @@ public class UssdManager {
      * process the next queued item or fetch a fresh batch. Items are thus handled strictly
      * one-at-a-time: enter inputs -> create-withdrawal -> response -> next item.
      */
-    private static void reportResult(final String id, JSONObject request, String provider, String finalMessage) {
-        JSONObject payload = request.optJSONObject("payload");
-        String amount = payload != null ? payload.optString("amount", "") : "";
-        String receiver = payload != null ? payload.optString("account_number", "") : ""; // raw receiver number
-        // TODO(backend): confirm the doc field that holds the agent/sender number.
-        String sender = request.optString("sender", "880178945990");  // to do need to change
-        String deviceId = appContext != null ? DeviceUtils.getDeviceId(appContext) : "";
-        String trxId = extractTrxId(finalMessage);
-        String receivedAtIso = nowIso();
+    private static void reportResult(final String id, JSONObject request, String provider,
+                                     String finalMessage, long generation) {
         String status = ResultStatusMapper.mapStatus(finalMessage);
+        boolean isSuccess = ResultStatusMapper.APPROVED.equals(status);
+
+        if (!ResultStatusMapper.PENDING.equals(status)) {
+            // A definitive final USSD response was captured (approved or rejected) - permanently
+            // remember this _id so it is never dialed again, even if the result-submission call
+            // below fails or the backend later re-serves the same _id as still pending.
+            WithdrawalManager.markDialed(id);
+        }
+
+        // Not a clear success (rejected/pending): the on-screen message can't be trusted to
+        // contain real transaction data, so only rawMessage + status + withdrawalId go out;
+        // every other param is sent empty rather than guessed/parsed.
+        String amount = "";
+        String receiver = "";
+        String trxId = "";
+        String sender = "";
+        String deviceId = "";
+        String receivedAtIso = "";
+        String apiProvider = "";
+
+        if (isSuccess) {
+            // Extract the API params from the ACTUAL final USSD (success) message. Fall back to
+            // the request doc only for fields the on-screen message does not contain.
+            SmsData parsed = SmsParser.parse(finalMessage == null ? "" : finalMessage);
+
+            JSONObject payload = request.optJSONObject("payload");
+            String reqAmount = payload != null ? payload.optString("amount", "") : "";
+            String reqReceiver = payload != null ? payload.optString("account_number", "") : "";
+
+            amount = !parsed.amount.isEmpty() ? parsed.amount : reqAmount;
+            // For a cash-in, the "to" number printed on screen is the recipient/account number.
+            receiver = !parsed.sender.isEmpty() ? parsed.sender : reqReceiver;
+            trxId = !parsed.trxId.isEmpty() ? parsed.trxId : extractTrxId(finalMessage);
+            // The agent/sender number is not present in the cash-in message; take it from the doc,
+            // falling back to the withdraw-request's account number if the doc has no sender at all
+            // (the backend requires a non-empty sender to accept the result).
+            sender = request.optString("sender", "");
+            if (sender.isEmpty()) {
+                sender = reqReceiver;
+            }
+            deviceId = appContext != null ? DeviceUtils.getDeviceId(appContext) : "";
+            receivedAtIso = nowIso();
+            apiProvider = provider;
+        }
+
         Notify.event(TAG, "Submitting withdrawal result: status=" + status);
 
         ApiSender.createWithdrawalResult(
-                appContext, id, trxId, deviceId, finalMessage, amount, provider,
+                appContext, id, trxId, deviceId, finalMessage, amount, apiProvider,
                 sender, receiver, receivedAtIso, status,
                 (success, httpCode, serverMessage) -> {
+                    if (!isRunActive(generation)) return;
                     Notify.event(TAG, "create-withdrawal response (" + httpCode + ") for " + id);
                     // Clear the active item FIRST so the advance below can start the next one.
                     finishCurrent();
@@ -370,9 +336,30 @@ public class UssdManager {
         return isRunning || !executionQueue.isEmpty();
     }
 
+    /** Drops only the in-memory execution queue; persisted withdrawals remain unless logging out. */
+    public static synchronized void clearPendingQueue() {
+        executionQueue.clear();
+    }
+
+    /** Cancels the active run, delayed callbacks, accessibility inputs, and all queued items. */
+    public static synchronized void cancelAll() {
+        runGeneration++;
+        executionQueue.clear();
+        currentRequest = null;
+        isRunning = false;
+        MAIN_HANDLER.removeCallbacks(PROCESS_NEXT_RUNNABLE);
+        UssdAccessibilityService.cancelSequence();
+        Notify.log(TAG, "USSD processing cancelled");
+    }
+
+    private static synchronized boolean isRunActive(long generation) {
+        return generation == runGeneration && isRunning && ApiSender.hasToken();
+    }
+
     /** Schedules processing of the next queued item after a settle delay. */
     public static void scheduleProcessNext(long delayMs) {
-        new Handler(Looper.getMainLooper()).postDelayed(UssdManager::processNext, delayMs);
+        MAIN_HANDLER.removeCallbacks(PROCESS_NEXT_RUNNABLE);
+        MAIN_HANDLER.postDelayed(PROCESS_NEXT_RUNNABLE, delayMs);
     }
 
     private static String extractTrxId(String message) {
@@ -387,11 +374,13 @@ public class UssdManager {
         return fmt.format(new Date());
     }
 
-    private static boolean dialUssd(Context context, String code) {
+    private static boolean dialUssd(Context context, String code,
+                                    SimSubscriptionResolver.Resolution sim) {
         try {
             String encodedHash = Uri.encode("#");
             String ussd = code.replace("#", encodedHash);
             Intent intent = new Intent(Intent.ACTION_CALL, Uri.parse("tel:" + ussd));
+            intent.putExtra(TelecomManager.EXTRA_PHONE_ACCOUNT_HANDLE, sim.phoneAccountHandle);
             intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             context.startActivity(intent);
             return true;

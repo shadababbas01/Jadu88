@@ -1,8 +1,7 @@
 package com.example.paymentpanel;
 
 import android.content.Context;
-import android.os.Handler;
-import android.os.Looper;
+import android.content.Intent;
 import android.util.Log;
 import android.widget.Toast;
 
@@ -19,7 +18,7 @@ import java.net.URL;
  * Single place that talks to the backend.
  *
  * Auth rules:
- *  - The bearer token comes ONLY from the real login token (Android.onLoginSuccess).
+ *  - The bearer token comes ONLY from the native login response or encrypted session restore.
  *  - No hard-coded JWT anywhere.
  *  - On HTTP 401 we clear the token, flag login-required, and stop the queue.
  *
@@ -31,12 +30,11 @@ public class ApiSender {
 
     private static final String TAG = "ApiSender";
 
-    // ---- Auth state (in-memory only; the login token is never persisted to disk) ----
+    // Runtime copy of the token. The durable copy is encrypted by SessionManager.
     private static volatile String authToken = null;
     private static volatile String fcmToken = null;
     private static volatile boolean loginRequired = false;
-
-    private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static volatile Context appContext;
 
     /** Callback for the withdrawal-result API so the queue can decide remove vs. retry. */
     public interface ResultCallback {
@@ -46,6 +44,15 @@ public class ApiSender {
     // ---------------------------------------------------------------------------------
     // Auth token
     // ---------------------------------------------------------------------------------
+
+    public static void initialize(Context context) {
+        appContext = context.getApplicationContext();
+        SessionManager.initialize(appContext);
+        boolean usableSession = SessionManager.get().hasUsableSession();
+        String storedToken = usableSession ? SessionManager.get().getAccessToken() : "";
+        authToken = storedToken.isEmpty() ? null : storedToken;
+        loginRequired = !usableSession;
+    }
 
     public static void setAuthToken(String token) {
         authToken = token;
@@ -65,6 +72,12 @@ public class ApiSender {
         authToken = null;
     }
 
+    public static void logout() {
+        authToken = null;
+        fcmToken = null;
+        loginRequired = true;
+    }
+
     public static boolean isLoginRequired() {
         return loginRequired;
     }
@@ -73,8 +86,14 @@ public class ApiSender {
     public static void handleUnauthorized() {
         Log.e(TAG, "401 Unauthorized - clearing token, login required");
         clearAuthToken();
+        if (appContext != null) SessionManager.get().clearSession();
         loginRequired = true;
         WithdrawalManager.onUnauthorized();
+        if (appContext != null) {
+            Intent intent = new Intent(appContext, MainActivity.class);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
+            appContext.startActivity(intent);
+        }
     }
 
     // ---------------------------------------------------------------------------------
@@ -380,6 +399,6 @@ public class ApiSender {
         if (message == null) return;
         Log.d(Notify.TOAST_TAG, message); // mirror every toast under the shared TOAST tag
         if (context == null) return;
-        MAIN.post(() -> Toast.makeText(context, message, Toast.LENGTH_LONG).show());
+        TopToast.show(context, message, Toast.LENGTH_LONG);
     }
 }
