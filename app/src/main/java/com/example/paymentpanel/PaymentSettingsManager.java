@@ -32,15 +32,11 @@ public final class PaymentSettingsManager {
         return instance;
     }
 
-    public synchronized boolean saveSettings(
-            int bkashSlot, String bkashPin, int nagadSlot, String nagadPin) {
-        if (!isValidSlot(bkashSlot) || !isValidSlot(nagadSlot)
-                || isBlank(bkashPin) || isBlank(nagadPin)) return false;
-        boolean saved = securePreferences.putString(BKASH_SLOT, String.valueOf(bkashSlot));
-        saved &= securePreferences.putString(BKASH_PIN, bkashPin);
-        saved &= securePreferences.putString(NAGAD_SLOT, String.valueOf(nagadSlot));
-        saved &= securePreferences.putString(NAGAD_PIN, nagadPin);
-        if (!saved) clear();
+    /** Saves a single provider's SIM slot + PIN independently of the other provider. */
+    public synchronized boolean saveProviderSettings(PaymentProvider provider, int slot, String pin) {
+        if (!isValidSlot(slot) || isBlank(pin)) return false;
+        boolean saved = securePreferences.putString(slotKey(provider), String.valueOf(slot));
+        saved &= securePreferences.putString(pinKey(provider), pin);
         return saved;
     }
 

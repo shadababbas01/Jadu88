@@ -44,4 +44,6 @@
     <string name="later">Later</string>
     <string name="overlay_required_title">Display over other apps required</string>
     <string name="overlay_required_message">To dial USSD automatically when a withdrawal request arrives while the app is in the background, allow Balmain Payment to display over other apps.</string>
+    <string name="toggle_on">ON</string>
+    <string name="toggle_off">OFF</string>
 </resources>

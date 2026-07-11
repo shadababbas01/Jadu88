@@ -9,14 +9,13 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.PowerManager;
 import android.provider.Settings;
-import android.text.Editable;
 import android.text.TextUtils;
-import android.text.TextWatcher;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.TextView;
+import android.widget.ToggleButton;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -45,12 +44,18 @@ public final class DashboardActivity extends AppCompatActivity {
     private TextInputLayout nagadPinLayout;
     private TextInputEditText bkashPinInput;
     private TextInputEditText nagadPinInput;
-    private Button saveButton;
+    private ToggleButton bkashToggle;
+    private ToggleButton nagadToggle;
+    private View bkashFieldsGroup;
+    private View nagadFieldsGroup;
+    private Button bkashSaveButton;
+    private Button nagadSaveButton;
     private TextView saveStatus;
     private TextView usernameText;
     private TextView deviceText;
 
     private SimSubscriptionResolver simResolver;
+    private final String[] simLabels = new String[2];
     private int bkashSlot = -1;
     private int nagadSlot = -1;
     private int savedBkashSlot = -1;
@@ -94,13 +99,16 @@ public final class DashboardActivity extends AppCompatActivity {
         bkashPinInput.setText(savedBkashPin);
         nagadPinInput.setText(savedNagadPin);
 
+        bkashToggle.setChecked(PaymentSettingsManager.get().isConfigured(PaymentProvider.BKASH));
+        nagadToggle.setChecked(PaymentSettingsManager.get().isConfigured(PaymentProvider.NAGAD));
+        bkashFieldsGroup.setVisibility(View.GONE);
+        nagadFieldsGroup.setVisibility(View.GONE);
+
         usernameText.setText(SessionManager.get().getUsername());
         deviceText.setText(getString(R.string.device_name_summary,
                 DeviceUtils.getDeviceName(this)));
         requestPaymentPermissionsIfNeeded();
         refreshSimChoices();
-        bindChangeTracking();
-        updateSaveButtonState();
         if (!isAccessibilityServiceEnabled()) showAccessibilityDialog();
         else if (!Settings.canDrawOverlays(this)) showOverlayPermissionDialog();
         else requestBatteryOptimizationExemptionIfNeeded();
@@ -138,123 +146,128 @@ public final class DashboardActivity extends AppCompatActivity {
         nagadPinLayout = findViewById(R.id.nagadPinLayout);
         bkashPinInput = findViewById(R.id.bkashPinInput);
         nagadPinInput = findViewById(R.id.nagadPinInput);
-        saveButton = findViewById(R.id.saveSettingsButton);
+        bkashToggle = findViewById(R.id.bkashToggle);
+        nagadToggle = findViewById(R.id.nagadToggle);
+        bkashFieldsGroup = findViewById(R.id.bkashFieldsGroup);
+        nagadFieldsGroup = findViewById(R.id.nagadFieldsGroup);
+        bkashSaveButton = findViewById(R.id.bkashSaveButton);
+        nagadSaveButton = findViewById(R.id.nagadSaveButton);
         saveStatus = findViewById(R.id.saveStatus);
         usernameText = findViewById(R.id.dashboardUsername);
         deviceText = findViewById(R.id.dashboardDevice);
     }
 
     private void bindActions() {
-        saveButton.setOnClickListener(view -> saveSettings());
+        bkashToggle.setOnClickListener(view -> {
+            if (bkashToggle.isChecked()) expandProvider(PaymentProvider.BKASH);
+            else collapseProvider(PaymentProvider.BKASH);
+        });
+        nagadToggle.setOnClickListener(view -> {
+            if (nagadToggle.isChecked()) expandProvider(PaymentProvider.NAGAD);
+            else collapseProvider(PaymentProvider.NAGAD);
+        });
+        bkashSaveButton.setOnClickListener(view -> saveProvider(PaymentProvider.BKASH));
+        nagadSaveButton.setOnClickListener(view -> saveProvider(PaymentProvider.NAGAD));
         findViewById(R.id.logoutButton).setOnClickListener(view -> logout());
         findViewById(R.id.accessibilityButton).setOnClickListener(view ->
                 startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
     }
 
     private void refreshSimChoices() {
-        String[] labels = {simResolver.getSlotLabel(0), simResolver.getSlotLabel(1)};
+        simLabels[0] = simResolver.getSlotLabel(0);
+        simLabels[1] = simResolver.getSlotLabel(1);
         ArrayAdapter<String> adapter = new ArrayAdapter<>(
-                this, android.R.layout.simple_dropdown_item_1line, labels);
+                this, android.R.layout.simple_dropdown_item_1line, simLabels);
         bkashSimInput.setAdapter(adapter);
         nagadSimInput.setAdapter(adapter);
-        bkashSimInput.setOnItemClickListener((parent, view, position, id) -> {
-            bkashSlot = position;
-            onSettingsChanged();
-        });
-        nagadSimInput.setOnItemClickListener((parent, view, position, id) -> {
-            nagadSlot = position;
-            onSettingsChanged();
-        });
-        if (bkashSlot >= 0) bkashSimInput.setText(labels[bkashSlot], false);
-        if (nagadSlot >= 0) nagadSimInput.setText(labels[nagadSlot], false);
-        updateSaveButtonState();
+        bkashSimInput.setOnItemClickListener((parent, view, position, id) -> bkashSlot = position);
+        nagadSimInput.setOnItemClickListener((parent, view, position, id) -> nagadSlot = position);
+        applyProviderFieldText(PaymentProvider.BKASH);
+        applyProviderFieldText(PaymentProvider.NAGAD);
     }
 
-    private void bindChangeTracking() {
-        TextWatcher watcher = new TextWatcher() {
-            @Override public void beforeTextChanged(CharSequence s, int start, int count, int after) {}
-            @Override public void onTextChanged(CharSequence s, int start, int before, int count) {
-                onSettingsChanged();
-            }
-            @Override public void afterTextChanged(Editable s) {}
-        };
-        bkashPinInput.addTextChangedListener(watcher);
-        nagadPinInput.addTextChangedListener(watcher);
+    private void applyProviderFieldText(PaymentProvider provider) {
+        if (provider == PaymentProvider.BKASH) {
+            if (bkashSlot >= 0) bkashSimInput.setText(simLabels[bkashSlot], false);
+        } else {
+            if (nagadSlot >= 0) nagadSimInput.setText(simLabels[nagadSlot], false);
+        }
     }
 
-    private void onSettingsChanged() {
+    /** Expands a provider's card to show its SIM/PIN/Save fields, reset to the last saved values. */
+    private void expandProvider(PaymentProvider provider) {
+        if (provider == PaymentProvider.BKASH) {
+            bkashSlot = savedBkashSlot;
+            bkashPinInput.setText(savedBkashPin);
+            applyProviderFieldText(PaymentProvider.BKASH);
+            bkashSimLayout.setError(null);
+            bkashPinLayout.setError(null);
+            bkashFieldsGroup.setVisibility(View.VISIBLE);
+        } else {
+            nagadSlot = savedNagadSlot;
+            nagadPinInput.setText(savedNagadPin);
+            applyProviderFieldText(PaymentProvider.NAGAD);
+            nagadSimLayout.setError(null);
+            nagadPinLayout.setError(null);
+            nagadFieldsGroup.setVisibility(View.VISIBLE);
+        }
+    }
+
+    private void collapseProvider(PaymentProvider provider) {
+        if (provider == PaymentProvider.BKASH) bkashFieldsGroup.setVisibility(View.GONE);
+        else nagadFieldsGroup.setVisibility(View.GONE);
+    }
+
+    private void saveProvider(PaymentProvider provider) {
+        boolean isBkash = provider == PaymentProvider.BKASH;
+        TextInputLayout simLayout = isBkash ? bkashSimLayout : nagadSimLayout;
+        TextInputLayout pinLayout = isBkash ? bkashPinLayout : nagadPinLayout;
+        TextInputEditText pinInput = isBkash ? bkashPinInput : nagadPinInput;
+        int slot = isBkash ? bkashSlot : nagadSlot;
+
+        simLayout.setError(null);
+        pinLayout.setError(null);
         saveStatus.setVisibility(View.GONE);
-        updateSaveButtonState();
-    }
 
-    private void updateSaveButtonState() {
-        if (saveButton == null || bkashPinInput == null || nagadPinInput == null) return;
-        String bkashPin = textOf(bkashPinInput);
-        String nagadPin = textOf(nagadPinInput);
-        boolean complete = bkashSlot >= 0 && nagadSlot >= 0
-                && !bkashPin.isEmpty() && !nagadPin.isEmpty();
-        boolean changed = bkashSlot != savedBkashSlot
-                || nagadSlot != savedNagadSlot
-                || !bkashPin.equals(savedBkashPin)
-                || !nagadPin.equals(savedNagadPin);
-        saveButton.setEnabled(complete && changed);
-    }
-
-    private void saveSettings() {
-        clearErrors();
-        String bkashPin = textOf(bkashPinInput);
-        String nagadPin = textOf(nagadPinInput);
+        String pin = textOf(pinInput);
         boolean valid = true;
-
-        if (bkashSlot < 0) {
-            bkashSimLayout.setError(getString(R.string.select_bkash_sim));
+        if (slot < 0) {
+            simLayout.setError(getString(isBkash ? R.string.select_bkash_sim : R.string.select_nagad_sim));
             valid = false;
-        } else if (!simResolver.resolveSlot(bkashSlot).available) {
-            bkashSimLayout.setError(simResolver.resolveSlot(bkashSlot).error);
-            valid = false;
-        }
-        if (nagadSlot < 0) {
-            nagadSimLayout.setError(getString(R.string.select_nagad_sim));
-            valid = false;
-        } else if (!simResolver.resolveSlot(nagadSlot).available) {
-            nagadSimLayout.setError(simResolver.resolveSlot(nagadSlot).error);
+        } else if (!simResolver.resolveSlot(slot).available) {
+            simLayout.setError(simResolver.resolveSlot(slot).error);
             valid = false;
         }
-        if (TextUtils.isEmpty(bkashPin)) {
-            bkashPinLayout.setError(getString(R.string.enter_bkash_pin));
-            valid = false;
-        }
-        if (TextUtils.isEmpty(nagadPin)) {
-            nagadPinLayout.setError(getString(R.string.enter_nagad_pin));
+        if (TextUtils.isEmpty(pin)) {
+            pinLayout.setError(getString(isBkash ? R.string.enter_bkash_pin : R.string.enter_nagad_pin));
             valid = false;
         }
         if (!valid) return;
 
-        saveButton.setEnabled(false);
-        boolean saved = PaymentSettingsManager.get()
-                .saveSettings(bkashSlot, bkashPin, nagadSlot, nagadPin);
+        boolean saved = PaymentSettingsManager.get().saveProviderSettings(provider, slot, pin);
         saveStatus.setText(saved
                 ? R.string.payment_settings_saved
                 : R.string.payment_settings_save_failed);
         saveStatus.setTextColor(ContextCompat.getColor(this,
                 saved ? R.color.merchant_green : R.color.error_red));
         saveStatus.setVisibility(View.VISIBLE);
-        if (saved) {
-            savedBkashSlot = bkashSlot;
-            savedNagadSlot = nagadSlot;
-            savedBkashPin = bkashPin;
-            savedNagadPin = nagadPin;
-            WithdrawalManager.start();
-        }
-        updateSaveButtonState();
-    }
 
-    private void clearErrors() {
-        bkashSimLayout.setError(null);
-        nagadSimLayout.setError(null);
-        bkashPinLayout.setError(null);
-        nagadPinLayout.setError(null);
-        saveStatus.setVisibility(View.GONE);
+        if (saved) {
+            if (isBkash) {
+                savedBkashSlot = slot;
+                savedBkashPin = pin;
+                bkashToggle.setChecked(true);
+                bkashFieldsGroup.setVisibility(View.GONE);
+            } else {
+                savedNagadSlot = slot;
+                savedNagadPin = pin;
+                nagadToggle.setChecked(true);
+                nagadFieldsGroup.setVisibility(View.GONE);
+            }
+            if (PaymentSettingsManager.get().areAllProvidersConfigured()) {
+                WithdrawalManager.start();
+            }
+        }
     }
 
     private void logout() {

@@ -203,50 +203,81 @@
                                 android:textColor="@color/merchant_green"
                                 android:textSize="13sp" />
                         </LinearLayout>
+
+                        <ToggleButton
+                            android:id="@+id/bkashToggle"
+                            android:layout_width="64dp"
+                            android:layout_height="34dp"
+                            android:background="@drawable/toggle_button_selector"
+                            android:textOff="@string/toggle_off"
+                            android:textOn="@string/toggle_on"
+                            android:textColor="@color/white"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
                     </LinearLayout>
 
-                    <com.google.android.material.textfield.TextInputLayout
-                        android:id="@+id/bkashSimLayout"
-                        style="@style/Widget.Material3.TextInputLayout.OutlinedBox.ExposedDropdownMenu"
+                    <LinearLayout
+                        android:id="@+id/bkashFieldsGroup"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="18dp"
-                        android:hint="@string/bkash_sim"
-                        app:boxBackgroundColor="@color/merchant_card"
-                        app:boxStrokeColor="@color/merchant_blue"
-                        app:endIconTint="@color/merchant_blue"
-                        app:hintTextColor="@color/merchant_muted">
+                        android:orientation="vertical"
+                        android:visibility="gone">
 
-                        <com.google.android.material.textfield.MaterialAutoCompleteTextView
-                            android:id="@+id/bkashSimInput"
+                        <com.google.android.material.textfield.TextInputLayout
+                            android:id="@+id/bkashSimLayout"
+                            style="@style/Widget.Material3.TextInputLayout.OutlinedBox.ExposedDropdownMenu"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:inputType="none"
-                            android:textColor="@color/merchant_text" />
-                    </com.google.android.material.textfield.TextInputLayout>
+                            android:layout_marginTop="18dp"
+                            android:hint="@string/bkash_sim"
+                            app:boxBackgroundColor="@color/merchant_card"
+                            app:boxStrokeColor="@color/merchant_blue"
+                            app:endIconTint="@color/merchant_blue"
+                            app:hintTextColor="@color/merchant_muted">
 
-                    <com.google.android.material.textfield.TextInputLayout
-                        android:id="@+id/bkashPinLayout"
-                        style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="12dp"
-                        android:hint="@string/bkash_pin"
-                        app:boxBackgroundColor="@color/merchant_card"
-                        app:boxStrokeColor="@color/merchant_blue"
-                        app:hintTextColor="@color/merchant_muted">
+                            <com.google.android.material.textfield.MaterialAutoCompleteTextView
+                                android:id="@+id/bkashSimInput"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:inputType="none"
+                                android:textColor="@color/merchant_text" />
+                        </com.google.android.material.textfield.TextInputLayout>
 
-                        <com.google.android.material.textfield.TextInputEditText
-                            android:id="@+id/bkashPinInput"
+                        <com.google.android.material.textfield.TextInputLayout
+                            android:id="@+id/bkashPinLayout"
+                            style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:importantForAutofill="no"
-                            android:imeOptions="actionNext"
-                            android:inputType="numberPassword"
-                            android:maxLines="1"
-                            android:saveEnabled="false"
-                            android:textColor="@color/merchant_text" />
-                    </com.google.android.material.textfield.TextInputLayout>
+                            android:layout_marginTop="12dp"
+                            android:hint="@string/bkash_pin"
+                            app:boxBackgroundColor="@color/merchant_card"
+                            app:boxStrokeColor="@color/merchant_blue"
+                            app:hintTextColor="@color/merchant_muted">
+
+                            <com.google.android.material.textfield.TextInputEditText
+                                android:id="@+id/bkashPinInput"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:importantForAutofill="no"
+                                android:imeOptions="actionNext"
+                                android:inputType="numberPassword"
+                                android:maxLines="1"
+                                android:saveEnabled="false"
+                                android:textColor="@color/merchant_text" />
+                        </com.google.android.material.textfield.TextInputLayout>
+
+                        <Button
+                            android:id="@+id/bkashSaveButton"
+                            android:layout_width="match_parent"
+                            android:layout_height="48dp"
+                            android:layout_marginTop="14dp"
+                            android:backgroundTint="@color/merchant_green"
+                            android:text="@string/save_settings"
+                            android:textAllCaps="false"
+                            android:textColor="@color/white"
+                            android:textSize="15sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
 
@@ -310,70 +341,89 @@
                                 android:textColor="@color/merchant_green"
                                 android:textSize="13sp" />
                         </LinearLayout>
+
+                        <ToggleButton
+                            android:id="@+id/nagadToggle"
+                            android:layout_width="64dp"
+                            android:layout_height="34dp"
+                            android:background="@drawable/toggle_button_selector"
+                            android:textOff="@string/toggle_off"
+                            android:textOn="@string/toggle_on"
+                            android:textColor="@color/white"
+                            android:textSize="12sp"
+                            android:textStyle="bold" />
                     </LinearLayout>
 
-                    <com.google.android.material.textfield.TextInputLayout
-                        android:id="@+id/nagadSimLayout"
-                        style="@style/Widget.Material3.TextInputLayout.OutlinedBox.ExposedDropdownMenu"
+                    <LinearLayout
+                        android:id="@+id/nagadFieldsGroup"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="18dp"
-                        android:hint="@string/nagad_sim"
-                        app:boxBackgroundColor="@color/merchant_card"
-                        app:boxStrokeColor="@color/merchant_blue"
-                        app:endIconTint="@color/merchant_blue"
-                        app:hintTextColor="@color/merchant_muted">
+                        android:orientation="vertical"
+                        android:visibility="gone">
 
-                        <com.google.android.material.textfield.MaterialAutoCompleteTextView
-                            android:id="@+id/nagadSimInput"
+                        <com.google.android.material.textfield.TextInputLayout
+                            android:id="@+id/nagadSimLayout"
+                            style="@style/Widget.Material3.TextInputLayout.OutlinedBox.ExposedDropdownMenu"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:inputType="none"
-                            android:textColor="@color/merchant_text" />
-                    </com.google.android.material.textfield.TextInputLayout>
+                            android:layout_marginTop="18dp"
+                            android:hint="@string/nagad_sim"
+                            app:boxBackgroundColor="@color/merchant_card"
+                            app:boxStrokeColor="@color/merchant_blue"
+                            app:endIconTint="@color/merchant_blue"
+                            app:hintTextColor="@color/merchant_muted">
 
-                    <com.google.android.material.textfield.TextInputLayout
-                        android:id="@+id/nagadPinLayout"
-                        style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
-                        android:layout_width="match_parent"
-                        android:layout_height="wrap_content"
-                        android:layout_marginTop="12dp"
-                        android:hint="@string/nagad_pin"
-                        app:boxBackgroundColor="@color/merchant_card"
-                        app:boxStrokeColor="@color/merchant_blue"
-                        app:hintTextColor="@color/merchant_muted">
+                            <com.google.android.material.textfield.MaterialAutoCompleteTextView
+                                android:id="@+id/nagadSimInput"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:inputType="none"
+                                android:textColor="@color/merchant_text" />
+                        </com.google.android.material.textfield.TextInputLayout>
 
-                        <com.google.android.material.textfield.TextInputEditText
-                            android:id="@+id/nagadPinInput"
+                        <com.google.android.material.textfield.TextInputLayout
+                            android:id="@+id/nagadPinLayout"
+                            style="@style/Widget.Material3.TextInputLayout.OutlinedBox"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
-                            android:importantForAutofill="no"
-                            android:imeOptions="actionDone"
-                            android:inputType="numberPassword"
-                            android:maxLines="1"
-                            android:saveEnabled="false"
-                            android:textColor="@color/merchant_text" />
-                    </com.google.android.material.textfield.TextInputLayout>
+                            android:layout_marginTop="12dp"
+                            android:hint="@string/nagad_pin"
+                            app:boxBackgroundColor="@color/merchant_card"
+                            app:boxStrokeColor="@color/merchant_blue"
+                            app:hintTextColor="@color/merchant_muted">
+
+                            <com.google.android.material.textfield.TextInputEditText
+                                android:id="@+id/nagadPinInput"
+                                android:layout_width="match_parent"
+                                android:layout_height="wrap_content"
+                                android:importantForAutofill="no"
+                                android:imeOptions="actionDone"
+                                android:inputType="numberPassword"
+                                android:maxLines="1"
+                                android:saveEnabled="false"
+                                android:textColor="@color/merchant_text" />
+                        </com.google.android.material.textfield.TextInputLayout>
+
+                        <Button
+                            android:id="@+id/nagadSaveButton"
+                            android:layout_width="match_parent"
+                            android:layout_height="48dp"
+                            android:layout_marginTop="14dp"
+                            android:backgroundTint="@color/merchant_green"
+                            android:text="@string/save_settings"
+                            android:textAllCaps="false"
+                            android:textColor="@color/white"
+                            android:textSize="15sp"
+                            android:textStyle="bold" />
+                    </LinearLayout>
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
-
-            <Button
-                android:id="@+id/saveSettingsButton"
-                android:layout_width="match_parent"
-                android:layout_height="54dp"
-                android:layout_marginTop="20dp"
-                android:backgroundTint="@color/merchant_button_tint"
-                android:text="@string/save_settings"
-                android:textAllCaps="false"
-                android:textColor="@color/white"
-                android:textSize="16sp"
-                android:textStyle="bold" />
 
             <TextView
                 android:id="@+id/saveStatus"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="12dp"
+                android:layout_marginTop="16dp"
                 android:layout_marginBottom="22dp"
                 android:gravity="center"
                 android:textColor="@color/merchant_green"
