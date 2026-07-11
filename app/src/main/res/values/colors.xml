@@ -25,4 +25,18 @@
     <color name="dashboard_input_text">#171717</color>
     <color name="dashboard_input_hint">#666666</color>
     <color name="dashboard_button_disabled">#5A5138</color>
+    <color name="merchant_blue">#0A8DBF</color>
+    <color name="merchant_blue_dark">#0875A0</color>
+    <color name="merchant_nav">#050505</color>
+    <color name="merchant_nav_selected">#51574B</color>
+    <color name="merchant_background">#F8FAFD</color>
+    <color name="merchant_card">#FFFFFFFF</color>
+    <color name="merchant_card_stroke">#ECEBFA</color>
+    <color name="merchant_text">#282A2E</color>
+    <color name="merchant_muted">#6E7888</color>
+    <color name="merchant_green">#119B58</color>
+    <color name="merchant_red">#E52D49</color>
+    <color name="merchant_red_background">#FDE3E7</color>
+    <color name="merchant_button_disabled">#9BBFCF</color>
+    <color name="payment_icon_background">#0D1B2A</color>
 </resources>

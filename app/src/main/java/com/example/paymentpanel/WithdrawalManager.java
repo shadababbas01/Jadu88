@@ -121,6 +121,7 @@ public class WithdrawalManager {
     public static void onUnauthorized() {
         started.set(false);
         UssdManager.clearPendingQueue();
+        if (appContext != null) WithdrawalForegroundService.stop(appContext);
         Notify.eventError(TAG, "Unauthorized (401) - login required, queue stopped");
         // Do NOT clear the persisted pending list; it will be retried after re-login.
     }
@@ -208,6 +209,7 @@ public class WithdrawalManager {
                     UssdManager.addToQueue(pending);
                 } else {
                     Notify.event(TAG, "No pending withdrawals");
+                    if (appContext != null) WithdrawalForegroundService.stop(appContext);
                 }
             } catch (Exception e) {
                 // Network / timeout: do NOT delete local pending; retry on next app open.
@@ -396,6 +398,7 @@ public class WithdrawalManager {
     public static void onConfigurationRequired(String id, String reason) {
         started.set(false);
         UssdManager.clearPendingQueue();
+        if (appContext != null) WithdrawalForegroundService.stop(appContext);
         Notify.eventError(TAG, reason + " Withdrawal paused: " + id);
     }
 

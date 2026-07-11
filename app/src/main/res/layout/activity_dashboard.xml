@@ -3,7 +3,7 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/bg_dashboard_theme"
+    android:background="@color/merchant_background"
     android:fillViewport="true">
 
     <LinearLayout
@@ -14,43 +14,112 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:background="@color/dashboard_panel"
-            android:orientation="vertical"
-            android:paddingStart="24dp"
-            android:paddingTop="24dp"
-            android:paddingEnd="24dp"
-            android:paddingBottom="20dp">
+            android:background="@color/merchant_blue"
+            android:gravity="center_vertical"
+            android:orientation="horizontal"
+            android:paddingStart="16dp"
+            android:paddingTop="15dp"
+            android:paddingEnd="16dp"
+            android:paddingBottom="15dp">
+
+            <ImageView
+                android:layout_width="52dp"
+                android:layout_height="52dp"
+                android:contentDescription="@string/app_logo"
+                android:src="@drawable/payment_panel_icon_v2" />
 
             <TextView
-                android:layout_width="wrap_content"
+                android:layout_width="0dp"
                 android:layout_height="wrap_content"
+                android:layout_marginStart="10dp"
+                android:layout_weight="1"
                 android:text="@string/app_name"
                 android:textColor="@color/white"
-                android:textSize="28sp"
+                android:textSize="22sp"
                 android:textStyle="bold" />
 
-            <TextView
-                android:id="@+id/dashboardUsername"
+            <LinearLayout
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:layout_marginTop="10dp"
-                android:textColor="@color/dashboard_gold"
-                android:textSize="16sp"
-                android:textStyle="bold" />
+                android:gravity="end"
+                android:orientation="vertical">
 
-            <TextView
-                android:id="@+id/dashboardDevice"
-                android:layout_width="wrap_content"
-                android:layout_height="wrap_content"
-                android:layout_marginTop="3dp"
-                android:textColor="@color/dashboard_muted"
-                android:textSize="14sp" />
+                <TextView
+                    android:id="@+id/dashboardUsername"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:background="@color/merchant_nav"
+                    android:paddingStart="10dp"
+                    android:paddingTop="5dp"
+                    android:paddingEnd="10dp"
+                    android:paddingBottom="5dp"
+                    android:textColor="@color/white"
+                    android:textSize="13sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/dashboardDevice"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="5dp"
+                    android:maxWidth="150dp"
+                    android:textColor="@color/white"
+                    android:textSize="12sp" />
+            </LinearLayout>
         </LinearLayout>
 
-        <View
+        <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="2dp"
-            android:background="@color/dashboard_gold" />
+            android:layout_height="wrap_content"
+            android:background="@color/merchant_nav"
+            android:orientation="vertical">
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="50dp"
+                android:background="@color/merchant_nav_selected"
+                android:gravity="center_vertical"
+                android:paddingStart="16dp"
+                android:text="@string/dashboard_navigation"
+                android:textColor="@color/white"
+                android:textSize="15sp"
+                android:textStyle="bold" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="horizontal">
+
+                <Button
+                    android:id="@+id/accessibilityButton"
+                    style="@style/Widget.Material3.Button.TextButton"
+                    android:layout_width="0dp"
+                    android:layout_height="52dp"
+                    android:layout_weight="1"
+                    android:gravity="start|center_vertical"
+                    android:paddingStart="16dp"
+                    android:text="@string/accessibility_settings"
+                    android:textAllCaps="false"
+                    android:textColor="@color/white" />
+
+                <View
+                    android:layout_width="1dp"
+                    android:layout_height="match_parent"
+                    android:background="@color/merchant_nav_selected" />
+
+                <Button
+                    android:id="@+id/logoutButton"
+                    style="@style/Widget.Material3.Button.TextButton"
+                    android:layout_width="0dp"
+                    android:layout_height="52dp"
+                    android:layout_weight="1"
+                    android:gravity="start|center_vertical"
+                    android:paddingStart="16dp"
+                    android:text="@string/logout"
+                    android:textAllCaps="false"
+                    android:textColor="@color/white" />
+            </LinearLayout>
+        </LinearLayout>
 
         <LinearLayout
             android:layout_width="match_parent"
@@ -61,9 +130,9 @@
             <TextView
                 android:layout_width="wrap_content"
                 android:layout_height="wrap_content"
-                android:text="@string/dashboard_title"
-                android:textColor="@color/white"
-                android:textSize="24sp"
+                android:text="@string/merchant_welcome"
+                android:textColor="@color/merchant_text"
+                android:textSize="26sp"
                 android:textStyle="bold" />
 
             <TextView
@@ -72,54 +141,88 @@
                 android:layout_marginTop="4dp"
                 android:layout_marginBottom="18dp"
                 android:text="@string/payment_settings_subtitle"
-                android:textColor="@color/dashboard_muted"
+                android:textColor="@color/merchant_muted"
                 android:textSize="14sp" />
 
             <com.google.android.material.card.MaterialCardView
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                app:cardBackgroundColor="@color/dashboard_panel"
-                app:cardCornerRadius="4dp"
-                app:cardElevation="0dp"
-                app:strokeColor="@color/dashboard_panel_stroke"
+                app:cardBackgroundColor="@color/merchant_card"
+                app:cardCornerRadius="5dp"
+                app:cardElevation="4dp"
+                app:strokeColor="@color/merchant_card_stroke"
                 app:strokeWidth="1dp">
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
-                    android:padding="18dp">
+                    android:padding="20dp">
 
-                    <TextView
-                        android:layout_width="wrap_content"
+                    <LinearLayout
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="@string/bkash_settings"
-                        android:textColor="@color/dashboard_gold"
-                        android:textSize="19sp"
-                        android:textStyle="bold" />
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <LinearLayout
+                            android:layout_width="48dp"
+                            android:layout_height="48dp"
+                            android:background="@color/merchant_red_background"
+                            android:gravity="center">
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="@string/bkash_symbol"
+                                android:textColor="@color/merchant_red"
+                                android:textSize="25sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="14dp"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="@string/bkash_settings"
+                                android:textColor="@color/merchant_text"
+                                android:textSize="19sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="2dp"
+                                android:text="@string/payment_settings"
+                                android:textColor="@color/merchant_green"
+                                android:textSize="13sp" />
+                        </LinearLayout>
+                    </LinearLayout>
 
                     <com.google.android.material.textfield.TextInputLayout
                         android:id="@+id/bkashSimLayout"
                         style="@style/Widget.Material3.TextInputLayout.OutlinedBox.ExposedDropdownMenu"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="14dp"
+                        android:layout_marginTop="18dp"
                         android:hint="@string/bkash_sim"
-                        app:boxBackgroundColor="@color/dashboard_input"
-                        app:boxCornerRadiusBottomEnd="2dp"
-                        app:boxCornerRadiusBottomStart="2dp"
-                        app:boxCornerRadiusTopEnd="2dp"
-                        app:boxCornerRadiusTopStart="2dp"
-                        app:boxStrokeColor="@color/dashboard_gold"
-                        app:endIconTint="@color/dashboard_input_text"
-                        app:hintTextColor="@color/dashboard_input_hint">
+                        app:boxBackgroundColor="@color/merchant_card"
+                        app:boxStrokeColor="@color/merchant_blue"
+                        app:endIconTint="@color/merchant_blue"
+                        app:hintTextColor="@color/merchant_muted">
 
                         <com.google.android.material.textfield.MaterialAutoCompleteTextView
                             android:id="@+id/bkashSimInput"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:inputType="none"
-                            android:textColor="@color/dashboard_input_text" />
+                            android:textColor="@color/merchant_text" />
                     </com.google.android.material.textfield.TextInputLayout>
 
                     <com.google.android.material.textfield.TextInputLayout
@@ -129,13 +232,9 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="12dp"
                         android:hint="@string/bkash_pin"
-                        app:boxBackgroundColor="@color/dashboard_input"
-                        app:boxCornerRadiusBottomEnd="2dp"
-                        app:boxCornerRadiusBottomStart="2dp"
-                        app:boxCornerRadiusTopEnd="2dp"
-                        app:boxCornerRadiusTopStart="2dp"
-                        app:boxStrokeColor="@color/dashboard_gold"
-                        app:hintTextColor="@color/dashboard_input_hint">
+                        app:boxBackgroundColor="@color/merchant_card"
+                        app:boxStrokeColor="@color/merchant_blue"
+                        app:hintTextColor="@color/merchant_muted">
 
                         <com.google.android.material.textfield.TextInputEditText
                             android:id="@+id/bkashPinInput"
@@ -146,7 +245,7 @@
                             android:inputType="numberPassword"
                             android:maxLines="1"
                             android:saveEnabled="false"
-                            android:textColor="@color/dashboard_input_text" />
+                            android:textColor="@color/merchant_text" />
                     </com.google.android.material.textfield.TextInputLayout>
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
@@ -155,48 +254,82 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="16dp"
-                app:cardBackgroundColor="@color/dashboard_panel"
-                app:cardCornerRadius="4dp"
-                app:cardElevation="0dp"
-                app:strokeColor="@color/dashboard_panel_stroke"
+                app:cardBackgroundColor="@color/merchant_card"
+                app:cardCornerRadius="5dp"
+                app:cardElevation="4dp"
+                app:strokeColor="@color/merchant_card_stroke"
                 app:strokeWidth="1dp">
 
                 <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:orientation="vertical"
-                    android:padding="18dp">
+                    android:padding="20dp">
 
-                    <TextView
-                        android:layout_width="wrap_content"
+                    <LinearLayout
+                        android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:text="@string/nagad_settings"
-                        android:textColor="@color/dashboard_gold"
-                        android:textSize="19sp"
-                        android:textStyle="bold" />
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <LinearLayout
+                            android:layout_width="48dp"
+                            android:layout_height="48dp"
+                            android:background="@color/merchant_red_background"
+                            android:gravity="center">
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="@string/nagad_symbol"
+                                android:textColor="@color/merchant_red"
+                                android:textSize="23sp"
+                                android:textStyle="bold" />
+                        </LinearLayout>
+
+                        <LinearLayout
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="14dp"
+                            android:layout_weight="1"
+                            android:orientation="vertical">
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:text="@string/nagad_settings"
+                                android:textColor="@color/merchant_text"
+                                android:textSize="19sp"
+                                android:textStyle="bold" />
+
+                            <TextView
+                                android:layout_width="wrap_content"
+                                android:layout_height="wrap_content"
+                                android:layout_marginTop="2dp"
+                                android:text="@string/payment_settings"
+                                android:textColor="@color/merchant_green"
+                                android:textSize="13sp" />
+                        </LinearLayout>
+                    </LinearLayout>
 
                     <com.google.android.material.textfield.TextInputLayout
                         android:id="@+id/nagadSimLayout"
                         style="@style/Widget.Material3.TextInputLayout.OutlinedBox.ExposedDropdownMenu"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
-                        android:layout_marginTop="14dp"
+                        android:layout_marginTop="18dp"
                         android:hint="@string/nagad_sim"
-                        app:boxBackgroundColor="@color/dashboard_input"
-                        app:boxCornerRadiusBottomEnd="2dp"
-                        app:boxCornerRadiusBottomStart="2dp"
-                        app:boxCornerRadiusTopEnd="2dp"
-                        app:boxCornerRadiusTopStart="2dp"
-                        app:boxStrokeColor="@color/dashboard_gold"
-                        app:endIconTint="@color/dashboard_input_text"
-                        app:hintTextColor="@color/dashboard_input_hint">
+                        app:boxBackgroundColor="@color/merchant_card"
+                        app:boxStrokeColor="@color/merchant_blue"
+                        app:endIconTint="@color/merchant_blue"
+                        app:hintTextColor="@color/merchant_muted">
 
                         <com.google.android.material.textfield.MaterialAutoCompleteTextView
                             android:id="@+id/nagadSimInput"
                             android:layout_width="match_parent"
                             android:layout_height="wrap_content"
                             android:inputType="none"
-                            android:textColor="@color/dashboard_input_text" />
+                            android:textColor="@color/merchant_text" />
                     </com.google.android.material.textfield.TextInputLayout>
 
                     <com.google.android.material.textfield.TextInputLayout
@@ -206,13 +339,9 @@
                         android:layout_height="wrap_content"
                         android:layout_marginTop="12dp"
                         android:hint="@string/nagad_pin"
-                        app:boxBackgroundColor="@color/dashboard_input"
-                        app:boxCornerRadiusBottomEnd="2dp"
-                        app:boxCornerRadiusBottomStart="2dp"
-                        app:boxCornerRadiusTopEnd="2dp"
-                        app:boxCornerRadiusTopStart="2dp"
-                        app:boxStrokeColor="@color/dashboard_gold"
-                        app:hintTextColor="@color/dashboard_input_hint">
+                        app:boxBackgroundColor="@color/merchant_card"
+                        app:boxStrokeColor="@color/merchant_blue"
+                        app:hintTextColor="@color/merchant_muted">
 
                         <com.google.android.material.textfield.TextInputEditText
                             android:id="@+id/nagadPinInput"
@@ -223,7 +352,7 @@
                             android:inputType="numberPassword"
                             android:maxLines="1"
                             android:saveEnabled="false"
-                            android:textColor="@color/dashboard_input_text" />
+                            android:textColor="@color/merchant_text" />
                     </com.google.android.material.textfield.TextInputLayout>
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
@@ -233,10 +362,10 @@
                 android:layout_width="match_parent"
                 android:layout_height="54dp"
                 android:layout_marginTop="20dp"
-                android:backgroundTint="@color/dashboard_button_tint"
+                android:backgroundTint="@color/merchant_button_tint"
                 android:text="@string/save_settings"
                 android:textAllCaps="false"
-                android:textColor="@color/dashboard_button_text_tint"
+                android:textColor="@color/white"
                 android:textSize="16sp"
                 android:textStyle="bold" />
 
@@ -245,34 +374,12 @@
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_marginTop="12dp"
+                android:layout_marginBottom="22dp"
                 android:gravity="center"
-                android:textColor="@color/dashboard_gold"
+                android:textColor="@color/merchant_green"
                 android:textSize="14sp"
                 android:textStyle="bold"
                 android:visibility="gone" />
-
-            <Button
-                android:id="@+id/accessibilityButton"
-                style="@style/Widget.Material3.Button.OutlinedButton"
-                android:layout_width="match_parent"
-                android:layout_height="52dp"
-                android:layout_marginTop="22dp"
-                android:text="@string/accessibility_settings"
-                android:textAllCaps="false"
-                android:textColor="@color/dashboard_gold"
-                app:strokeColor="@color/dashboard_gold" />
-
-            <Button
-                android:id="@+id/logoutButton"
-                style="@style/Widget.Material3.Button.OutlinedButton"
-                android:layout_width="match_parent"
-                android:layout_height="52dp"
-                android:layout_marginTop="10dp"
-                android:layout_marginBottom="22dp"
-                android:text="@string/logout"
-                android:textAllCaps="false"
-                android:textColor="@color/white"
-                app:strokeColor="@color/dashboard_panel_stroke" />
         </LinearLayout>
     </LinearLayout>
 </androidx.core.widget.NestedScrollView>

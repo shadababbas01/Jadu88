@@ -1,10 +1,13 @@
 package com.example.paymentpanel;
 
 import android.Manifest;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
-import android.graphics.Color;
+import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
+import android.os.PowerManager;
 import android.provider.Settings;
 import android.text.Editable;
 import android.text.TextUtils;
@@ -14,6 +17,9 @@ import android.view.WindowManager;
 import android.widget.ArrayAdapter;
 import android.widget.Button;
 import android.widget.TextView;
+
+import java.util.ArrayList;
+import java.util.List;
 
 import androidx.annotation.NonNull;
 import androidx.appcompat.app.AlertDialog;
@@ -56,8 +62,8 @@ public final class DashboardActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        getWindow().setStatusBarColor(Color.BLACK);
-        getWindow().setNavigationBarColor(Color.BLACK);
+        getWindow().setStatusBarColor(ContextCompat.getColor(this, R.color.merchant_blue));
+        getWindow().setNavigationBarColor(ContextCompat.getColor(this, R.color.merchant_nav));
         if (!SessionManager.get().hasUsableSession()) {
             returnToLogin();
             return;
@@ -96,6 +102,8 @@ public final class DashboardActivity extends AppCompatActivity {
         bindChangeTracking();
         updateSaveButtonState();
         if (!isAccessibilityServiceEnabled()) showAccessibilityDialog();
+        else if (!Settings.canDrawOverlays(this)) showOverlayPermissionDialog();
+        else requestBatteryOptimizationExemptionIfNeeded();
     }
 
     @Override
@@ -105,6 +113,12 @@ public final class DashboardActivity extends AppCompatActivity {
                 && PaymentSettingsManager.get().areAllProvidersConfigured()
                 && hasPaymentPermissions()) {
             WithdrawalManager.onAppResumed();
+        }
+        // Re-check after returning from the overlay/battery settings screens (they don't go
+        // through onRequestPermissionsResult since they aren't runtime permissions).
+        if (isAccessibilityServiceEnabled()) {
+            if (!Settings.canDrawOverlays(this)) showOverlayPermissionDialog();
+            else requestBatteryOptimizationExemptionIfNeeded();
         }
     }
 
@@ -223,7 +237,7 @@ public final class DashboardActivity extends AppCompatActivity {
                 ? R.string.payment_settings_saved
                 : R.string.payment_settings_save_failed);
         saveStatus.setTextColor(ContextCompat.getColor(this,
-                saved ? R.color.dashboard_gold : R.color.error_red));
+                saved ? R.color.merchant_green : R.color.error_red));
         saveStatus.setVisibility(View.VISIBLE);
         if (saved) {
             savedBkashSlot = bkashSlot;
@@ -261,12 +275,15 @@ public final class DashboardActivity extends AppCompatActivity {
     }
 
     private void requestPaymentPermissionsIfNeeded() {
-        String[] permissions = {
-                Manifest.permission.CALL_PHONE,
-                Manifest.permission.READ_PHONE_STATE,
-                Manifest.permission.RECEIVE_SMS,
-                Manifest.permission.READ_SMS
-        };
+        List<String> permissionList = new ArrayList<>();
+        permissionList.add(Manifest.permission.CALL_PHONE);
+        permissionList.add(Manifest.permission.READ_PHONE_STATE);
+        permissionList.add(Manifest.permission.RECEIVE_SMS);
+        permissionList.add(Manifest.permission.READ_SMS);
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            permissionList.add(Manifest.permission.POST_NOTIFICATIONS);
+        }
+        String[] permissions = permissionList.toArray(new String[0]);
         for (String permission : permissions) {
             if (ContextCompat.checkSelfPermission(this, permission)
                     != PackageManager.PERMISSION_GRANTED) {
@@ -274,6 +291,22 @@ public final class DashboardActivity extends AppCompatActivity {
                 return;
             }
         }
+    }
+
+    /** One-time prompt so Android does not throttle/kill the background withdrawal pipeline. */
+    private void requestBatteryOptimizationExemptionIfNeeded() {
+        PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+        if (pm == null || pm.isIgnoringBatteryOptimizations(getPackageName())) return;
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.battery_optimization_title)
+                .setMessage(R.string.battery_optimization_message)
+                .setPositiveButton(R.string.open_settings, (dialog, which) -> {
+                    Intent intent = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                            Uri.parse("package:" + getPackageName()));
+                    startActivity(intent);
+                })
+                .setNegativeButton(R.string.later, null)
+                .show();
     }
 
     @Override
@@ -315,6 +348,22 @@ public final class DashboardActivity extends AppCompatActivity {
                 .setMessage(R.string.accessibility_required_message)
                 .setPositiveButton(R.string.open_settings, (dialog, which) ->
                         startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)))
+                .setNegativeButton(android.R.string.cancel, null)
+                .show();
+    }
+
+    /**
+     * "Display over other apps" is the reliable, version/OEM-independent exemption from
+     * Android's background-activity-start restriction, which otherwise silently blocks the USSD
+     * call activity from launching when a withdrawal is triggered by a push while backgrounded.
+     */
+    private void showOverlayPermissionDialog() {
+        new AlertDialog.Builder(this)
+                .setTitle(R.string.overlay_required_title)
+                .setMessage(R.string.overlay_required_message)
+                .setPositiveButton(R.string.open_settings, (dialog, which) ->
+                        startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                Uri.parse("package:" + getPackageName()))))
                 .setNegativeButton(android.R.string.cancel, null)
                 .show();
     }

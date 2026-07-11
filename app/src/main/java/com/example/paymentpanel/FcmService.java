@@ -84,6 +84,11 @@ public class FcmService extends FirebaseMessagingService {
      * Provider is read from data["bank_name"] / data["provider"], then inferred from text.
      */
     private void maybeTriggerWithdrawal(String title, String body, Map<String, String> data) {
+        // Request foreground priority as early as possible in the push-handling path, before the
+        // withdraw-requests network round trip even starts, so the process has already been
+        // promoted to foreground by the time UssdManager attempts to launch the USSD call.
+        WithdrawalForegroundService.start(getApplicationContext());
+
         // 1) Prefer an explicit provider field in the data payload.
         String raw = data != null ? data.get("bank_name") : null;
         if (TextUtils.isEmpty(raw) && data != null) raw = data.get("provider");

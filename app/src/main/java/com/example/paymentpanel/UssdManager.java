@@ -73,6 +73,12 @@ public class UssdManager {
                 Log.d(TAG, "Added to queue: " + id);
             }
         }
+        if (!requests.isEmpty() && appContext != null) {
+            // Hold foreground priority for the whole pipeline, not just the active dial, so the
+            // USSD call activity can still launch with no visible app UI (background activity
+            // launch is exempted for an active foreground service).
+            WithdrawalForegroundService.start(appContext);
+        }
         processNext();
     }
 
@@ -152,6 +158,9 @@ public class UssdManager {
             if (!isRunActive(generation)) return;
             Notify.event(TAG, "Dialing " + resolvedProvider + " using SIM "
                     + (resolvedSim.slotIndex + 1));
+            // Keep the CPU awake for the dial + on-screen automation window so a locked/idle
+            // device doesn't doze mid-sequence; released in finishCurrent().
+            WithdrawalForegroundService.acquireWakeLock(appContext);
             if (dialUssd(appContext, dialCode, resolvedSim)) {
                 UssdAccessibilityService.startSequence(id, dialSteps, new UssdAccessibilityService.OnSequenceCompleteListener() {
                     @Override
@@ -324,6 +333,7 @@ public class UssdManager {
     static synchronized void finishCurrent() {
         currentRequest = null;
         isRunning = false;
+        WithdrawalForegroundService.releaseWakeLock();
     }
 
     /** @return true if more items are waiting in the local execution queue. */
@@ -349,6 +359,8 @@ public class UssdManager {
         isRunning = false;
         MAIN_HANDLER.removeCallbacks(PROCESS_NEXT_RUNNABLE);
         UssdAccessibilityService.cancelSequence();
+        WithdrawalForegroundService.releaseWakeLock();
+        if (appContext != null) WithdrawalForegroundService.stop(appContext);
         Notify.log(TAG, "USSD processing cancelled");
     }
 

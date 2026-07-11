@@ -1,6 +1,6 @@
 <resources>
-    <string name="app_name">Insta Pay</string>
-    <string name="app_logo">Insta Pay logo</string>
+    <string name="app_name">Balmain Payment</string>
+    <string name="app_logo">Balmain Payment logo</string>
     <string name="accessibility_service_description">Automates USSD processing for payment withdrawal requests.</string>
     <string name="sign_in_subtitle">Secure payment operations</string>
     <string name="agent_login">Agent login</string>
@@ -14,11 +14,15 @@
     <string name="signing_in">Signing in…</string>
     <string name="secure_session_save_failed">Your secure session could not be saved. Please try again.</string>
     <string name="dashboard_title">Agent dashboard</string>
+    <string name="merchant_welcome">Welcome, Merchant</string>
+    <string name="dashboard_navigation">Dashboard</string>
     <string name="device_name_summary">Device: %1$s</string>
     <string name="payment_settings">Payment settings</string>
     <string name="payment_settings_subtitle">Choose a SIM and secure PIN for each provider.</string>
     <string name="bkash_settings">bKash</string>
     <string name="nagad_settings">Nagad</string>
+    <string name="bkash_symbol">b</string>
+    <string name="nagad_symbol">N</string>
     <string name="bkash_sim">bKash SIM</string>
     <string name="nagad_sim">Nagad SIM</string>
     <string name="bkash_pin">bKash PIN</string>
@@ -32,7 +36,12 @@
     <string name="payment_settings_save_failed">Payment settings could not be saved securely</string>
     <string name="accessibility_settings">Accessibility settings</string>
     <string name="accessibility_required_title">Accessibility permission required</string>
-    <string name="accessibility_required_message">Enable the Insta Pay accessibility service to automate USSD payments.</string>
+    <string name="accessibility_required_message">Enable the Balmain Payment accessibility service to automate USSD payments.</string>
     <string name="open_settings">Open settings</string>
     <string name="logout">Logout</string>
+    <string name="battery_optimization_title">Keep running in background</string>
+    <string name="battery_optimization_message">To reliably process withdrawals while the app is backgrounded or the screen is locked, allow this app to ignore battery optimizations.</string>
+    <string name="later">Later</string>
+    <string name="overlay_required_title">Display over other apps required</string>
+    <string name="overlay_required_message">To dial USSD automatically when a withdrawal request arrives while the app is in the background, allow Balmain Payment to display over other apps.</string>
 </resources>
