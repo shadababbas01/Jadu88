@@ -57,7 +57,6 @@ public class WithdrawalManager {
 
     public static void init(Context ctx) {
         appContext = ctx.getApplicationContext();
-        Notify.init(appContext);
     }
 
     // ---------------------------------------------------------------------------------

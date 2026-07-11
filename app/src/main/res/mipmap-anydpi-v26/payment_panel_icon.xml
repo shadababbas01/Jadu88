@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
     <background android:drawable="@color/payment_icon_background" />
-    <foreground android:drawable="@drawable/payment_panel_icon_v2" />
-    <monochrome android:drawable="@drawable/payment_panel_icon_v2" />
+    <foreground android:drawable="@drawable/payment_icon_big_cards" />
+    <monochrome android:drawable="@drawable/payment_icon_big_cards" />
 </adaptive-icon>

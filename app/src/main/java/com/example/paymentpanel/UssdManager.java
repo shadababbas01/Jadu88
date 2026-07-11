@@ -51,7 +51,6 @@ public class UssdManager {
 
     public static void init(Context context) {
         appContext = context.getApplicationContext();
-        Notify.init(appContext);
     }
 
     public static synchronized void addToQueue(List<JSONObject> requests) {

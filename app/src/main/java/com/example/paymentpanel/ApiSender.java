@@ -218,13 +218,12 @@ public class ApiSender {
     }
 
     // ---------------------------------------------------------------------------------
-    // Withdrawal result (create-withdrawal) + Toast feedback
+    // Withdrawal result (create-withdrawal) + approved-result Toast feedback
     // ---------------------------------------------------------------------------------
 
     /**
-     * Reports the final withdrawal result to the backend and shows a Toast with the
-     * server's message (or a safe error Toast on failure). The {@code callback} lets the
-     * queue decide whether to remove the item (terminal) or keep it (retryable).
+     * Reports the final withdrawal result to the backend. Only approved transactions surface
+     * a Toast, showing whether the create-withdrawal submission succeeded or failed.
      *
      * @param amount numeric string; sent as a number when parseable, otherwise as a string.
      * @param status one of approved/rejected/pending (see {@link ResultStatusMapper}).
@@ -243,9 +242,12 @@ public class ApiSender {
             final String status,
             final ResultCallback callback
     ) {
+        final boolean showApprovedFeedback = ResultStatusMapper.APPROVED.equals(status);
         if (!hasToken()) {
             Log.e(TAG, "createWithdrawalResult skipped: no auth token");
-            toast(context, "Not logged in - cannot submit result");
+            if (showApprovedFeedback) {
+                toast(context, "Approved withdrawal could not be submitted: please log in again");
+            }
             if (callback != null) callback.onResult(false, 401, "No auth token");
             return;
         }
@@ -306,12 +308,15 @@ public class ApiSender {
                     // Got a definitive HTTP response -> report it and STOP (no more retries).
                     if (code == 401) {
                         handleUnauthorized();
-                        toast(appContext, "Session expired - please log in again");
-                    } else if (code >= 200 && code < 300) {
-                        toast(appContext, serverMessage != null ? serverMessage : "Withdrawal result submitted");
-                    } else {
-                        toast(appContext, "Submit failed (" + code + ")"
-                                + (serverMessage != null ? ": " + serverMessage : ""));
+                    }
+                    if (showApprovedFeedback) {
+                        if (code >= 200 && code < 300) {
+                            toast(appContext, serverMessage != null
+                                    ? serverMessage : "Approved withdrawal submitted successfully");
+                        } else {
+                            toast(appContext, "Approved withdrawal submission failed (" + code + ")"
+                                    + (serverMessage != null ? ": " + serverMessage : ""));
+                        }
                     }
                     boolean ok = code >= 200 && code < 300;
                     if (callback != null) callback.onResult(ok, code, serverMessage);
@@ -339,7 +344,9 @@ public class ApiSender {
             Log.e(TAG, "create-withdrawal gave up after " + MAX_TRIES + " attempts: " + lastError);
             // Surface the failure mode (SocketTimeoutException=timeout, ConnectException=refused,
             // UnknownHostException=DNS, SSLHandshakeException=TLS).
-            toast(appContext, "Network error submitting result: " + lastError);
+            if (showApprovedFeedback) {
+                toast(appContext, "Approved withdrawal submission failed: " + lastError);
+            }
             // httpCode 0 == network/timeout -> caller keeps the item retryable.
             if (callback != null) callback.onResult(false, 0, lastError);
         }).start();
@@ -397,7 +404,7 @@ public class ApiSender {
 
     private static void toast(final Context context, final String message) {
         if (message == null) return;
-        Log.d(Notify.TOAST_TAG, message); // mirror every toast under the shared TOAST tag
+        Log.d(TAG, "Approved create-withdrawal feedback: " + message);
         if (context == null) return;
         TopToast.show(context, message, Toast.LENGTH_LONG);
     }

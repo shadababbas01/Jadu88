@@ -2,7 +2,6 @@ package com.example.paymentpanel;
 
 import android.text.TextUtils;
 import android.util.Log;
-import android.widget.Toast;
 
 import androidx.annotation.NonNull;
 
@@ -57,22 +56,6 @@ public class FcmService extends FirebaseMessagingService {
 
         Log.d(TAG, "FCM message received (dataPresent=" + !data.isEmpty() + ")");
 
-        // Build the text to surface to the user.
-        String toastText;
-        if (!TextUtils.isEmpty(title) && !TextUtils.isEmpty(body)) {
-            toastText = title + ": " + body;
-        } else if (!TextUtils.isEmpty(body)) {
-            toastText = body;
-        } else if (!TextUtils.isEmpty(title)) {
-            toastText = title;
-        } else if (!data.isEmpty()) {
-            toastText = "New payment notification received";
-        } else {
-            toastText = "New notification received";
-        }
-
-        showToast(toastText);
-
         // A withdrawal push should kick off the flow immediately, whether or not the UI is open.
         maybeTriggerWithdrawal(title, body, data);
     }
@@ -108,13 +91,5 @@ public class FcmService extends FirebaseMessagingService {
         // Both bKash and Nagad are supported. An unknown provider still triggers a safe fetch;
         // unsupported documents are filtered by WithdrawalManager.
         WithdrawalManager.onPushTrigger(provider);
-    }
-
-    /** Toasts must run on the main thread; FCM callbacks arrive on a background thread. */
-    private void showToast(final String text) {
-        if (text == null) return;
-        Log.d(Notify.TOAST_TAG, text); // mirror every toast under the shared TOAST tag
-        final android.content.Context context = getApplicationContext();
-        TopToast.show(context, text, Toast.LENGTH_LONG);
     }
 }

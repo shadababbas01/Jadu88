@@ -3,7 +3,7 @@ package com.example.paymentpanel;
 import android.Manifest;
 import android.content.Intent;
 import android.content.pm.PackageManager;
-import android.graphics.Color;
+import android.os.Build;
 import android.os.Bundle;
 import android.text.TextUtils;
 import android.util.Log;
@@ -16,6 +16,10 @@ import android.widget.TextView;
 
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.ContextCompat;
+import androidx.core.view.ViewCompat;
+import androidx.core.view.WindowCompat;
+import androidx.core.view.WindowInsetsCompat;
+import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.lifecycle.ViewModelProvider;
 
 import com.google.android.material.textfield.TextInputEditText;
@@ -40,8 +44,16 @@ public final class MainActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        getWindow().setStatusBarColor(Color.BLACK);
-        getWindow().setNavigationBarColor(Color.BLACK);
+        // Android 15 honors the theme opt-out and keeps app content outside the system bars.
+        // Android 16 enforces edge-to-edge, so it receives explicit safe-area padding below.
+        boolean requiresManualInsets = Build.VERSION.SDK_INT >= 36;
+        WindowCompat.setDecorFitsSystemWindows(getWindow(), !requiresManualInsets);
+        getWindow().setStatusBarColor(ContextCompat.getColor(this, R.color.merchant_nav));
+        getWindow().setNavigationBarColor(ContextCompat.getColor(this, R.color.merchant_nav));
+        WindowInsetsControllerCompat barsController =
+                WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+        barsController.setAppearanceLightStatusBars(false);
+        barsController.setAppearanceLightNavigationBars(false);
 
         SessionManager.initialize(this);
         if (SessionManager.get().hasUsableSession()) {
@@ -51,6 +63,7 @@ public final class MainActivity extends AppCompatActivity {
         }
 
         setContentView(R.layout.activity_main);
+        if (requiresManualInsets) applySystemBarInsets();
         bindViews();
         viewModel = new ViewModelProvider(this).get(LoginViewModel.class);
         viewModel.getState().observe(this, this::renderState);
@@ -63,6 +76,19 @@ public final class MainActivity extends AppCompatActivity {
             }
             return false;
         });
+    }
+
+    /** Keeps all login content inside the safe area on enforced edge-to-edge Android versions. */
+    private void applySystemBarInsets() {
+        View root = findViewById(R.id.loginRoot);
+        ViewCompat.setOnApplyWindowInsetsListener(root, (view, insets) -> {
+            androidx.core.graphics.Insets bars = insets.getInsets(
+                    WindowInsetsCompat.Type.systemBars()
+                            | WindowInsetsCompat.Type.displayCutout());
+            view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
+            return insets;
+        });
+        ViewCompat.requestApplyInsets(root);
     }
 
     private void bindViews() {

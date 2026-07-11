@@ -3,6 +3,8 @@
     <string name="app_logo">Balmain Payment logo</string>
     <string name="accessibility_service_description">Automates USSD processing for payment withdrawal requests.</string>
     <string name="sign_in_subtitle">Secure payment operations</string>
+    <string name="secure_operator_portal">Secure operator portal</string>
+    <string name="encrypted_session">ENCRYPTED DEVICE SESSION</string>
     <string name="agent_login">Agent login</string>
     <string name="welcome_back">Welcome back</string>
     <string name="enter_credentials">Sign in with your operator account</string>
@@ -14,11 +16,16 @@
     <string name="signing_in">Signing in…</string>
     <string name="secure_session_save_failed">Your secure session could not be saved. Please try again.</string>
     <string name="dashboard_title">Agent dashboard</string>
-    <string name="merchant_welcome">Welcome, Merchant</string>
+    <string name="merchant_welcome">Payment workspace</string>
+    <string name="control_center">Control center</string>
+    <string name="payment_channels">Payment channels</string>
+    <string name="channel_configuration">Secure channel configuration</string>
+    <string name="system_ready">Payment engine online</string>
+    <string name="secure_label">SECURE</string>
     <string name="dashboard_navigation">Dashboard</string>
     <string name="device_name_summary">Device: %1$s</string>
     <string name="payment_settings">Payment settings</string>
-    <string name="payment_settings_subtitle">Choose a SIM and secure PIN for each provider.</string>
+    <string name="payment_settings_subtitle">Connect each provider to its dedicated SIM and securely stored PIN.</string>
     <string name="bkash_settings">bKash</string>
     <string name="nagad_settings">Nagad</string>
     <string name="bkash_symbol">b</string>

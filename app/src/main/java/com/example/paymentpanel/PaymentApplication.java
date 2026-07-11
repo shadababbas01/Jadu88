@@ -6,7 +6,6 @@ public final class PaymentApplication extends Application {
     @Override
     public void onCreate() {
         super.onCreate();
-        Notify.init(this);
         SessionManager.initialize(this);
         PaymentSettingsManager.initialize(this);
         ApiSender.initialize(this);

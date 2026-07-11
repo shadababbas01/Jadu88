@@ -1,28 +1,16 @@
 package com.example.paymentpanel;
 
-import android.content.Context;
 import android.util.Log;
-import android.widget.Toast;
 
 /**
- * Central log + Toast helper so every step of the flow is visible in Logcat and on screen.
+ * Central logging helper. User-facing Toasts are reserved for approved create-withdrawal results.
  *
  * SECURITY: never pass a PIN, bearer token, OTP, or full FCM token to these methods.
- * Toasts are user-visible and logs are world-readable on debug builds.
+ * Logs are world-readable on debug builds.
  */
 public final class Notify {
 
     private Notify() {}
-
-    /** Shared Logcat tag mirrored for EVERY toast, so all toasts are greppable in one place. */
-    public static final String TOAST_TAG = "TOAST";
-
-    private static Context app;
-    public static void init(Context context) {
-        if (context != null && app == null) {
-            app = context.getApplicationContext();
-        }
-    }
 
     /** Logcat only. */
     public static void log(String tag, String message) {
@@ -33,23 +21,13 @@ public final class Notify {
         Log.e(tag, message);
     }
 
-    /** Toast (main thread) + a mirrored Logcat line under the shared TOAST tag. */
-    public static void toast(final String message) {
-        if (message == null) return;
-        Log.d(TOAST_TAG, message);
-        if (app == null) return;
-        TopToast.show(app, message, Toast.LENGTH_SHORT);
-    }
-
-    /** Log (debug) + Toast together — the default for visible events. */
+    /** Debug event. Kept off-screen so background processing does not interrupt the user. */
     public static void event(String tag, String message) {
         Log.d(tag, message);
-        toast(message);
     }
 
-    /** Log (error) + Toast together — for failures. */
+    /** Error event. Kept off-screen; callers explicitly opt in to user feedback when needed. */
     public static void eventError(String tag, String message) {
         Log.e(tag, message);
-        toast(message);
     }
 }
