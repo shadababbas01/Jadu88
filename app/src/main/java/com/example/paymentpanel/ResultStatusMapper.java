@@ -26,7 +26,8 @@ public final class ResultStatusMapper {
             "invalid", "incorrect", "wrong pin", "wrong", "insufficient", "not enough",
             "fail", "failed",  "cancelled", "canceled", "timeout", "timed out",
             "reject", "rejected", "declined", "unable", "error", "not allowed",
-            "limit exceeded", "exceeded", "blocked", "expired", "try again"
+            "limit exceeded", "exceeded", "blocked", "expired", "try again", "not ", "no ",
+            "duplicate"
     };
 
     private static final String[] SUCCESS_HINTS = {

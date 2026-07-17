@@ -165,12 +165,13 @@
                     android:layout_width="match_parent"
                     android:layout_height="54dp"
                     android:layout_marginTop="20dp"
+                    android:background="@drawable/bg_login_futuristic_button"
                     android:fontFamily="sans-serif-medium"
                     android:text="@string/sign_in"
                     android:textAllCaps="false"
-                    android:textColor="@color/dashboard_button_text_tint"
+                    android:textColor="@color/login_button_text"
                     android:textSize="16sp"
-                    app:backgroundTint="@color/dashboard_button_tint"
+                    app:backgroundTint="@null"
                     app:cornerRadius="15dp" />
 
                 <ProgressBar

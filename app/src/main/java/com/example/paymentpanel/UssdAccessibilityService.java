@@ -164,34 +164,21 @@ public class UssdAccessibilityService extends AccessibilityService {
                 return;
             }
 
-            // All steps (including the PIN) have already been entered, so whatever prompt is
-            // showing now is the final result - even if the provider's dialog still shows an
-            // input field (e.g. Nagad keeps one open for its "0. Main Menu" prompt after a
-            // successful cash-out, instead of closing to a plain OK dialog like bKash does).
-            // 1) Save the final on-screen message (success or failure - both end up here).
+            // Capture the message and complete immediately.
             String message = extractVisibleText(root);
             if (message != null && !message.isEmpty()) {
                 lastFinalMessage = message;
             }
             Notify.event(TAG, "Final USSD response captured");
 
-            // 2) Complete the sequence -> fires onComplete -> calls the create-withdrawal API.
+            // Complete the sequence -> fires onComplete -> calls the create-withdrawal API.
             completeAutomation();
-
-            // 3) Dismiss the dialog. Best-effort: we already saved the message and called the
-            //    API, so we complete even if no matching button is present.
+            
+            // Dismiss the dialog.
             if (hasInputField) {
-                // An input field is still present -> tapping Send would submit it and could
-                // advance into another menu; Cancel just closes the session cleanly.
-                if (tapCancelButton(root)) {
-                    Notify.event(TAG, "Dismissed final message (Cancel tapped)");
-                } else {
-                    Notify.log(TAG, "No Cancel button found; message already saved & reported");
-                }
-            } else if (tapOkButton(root)) {
-                Notify.event(TAG, "Dismissed final message (OK tapped)");
+                if (!tapCancelButton(root)) tapOkButton(root);
             } else {
-                Notify.log(TAG, "No OK/Okay button found; message already saved & reported");
+                tapOkButton(root);
             }
             return;
         }
@@ -205,7 +192,15 @@ public class UssdAccessibilityService extends AccessibilityService {
         }
 
         if (System.currentTimeMillis() > stepDeadlineMs) {
-            failAutomation("USSD timeout while waiting for step " + (currentStep + 1), currentStep);
+            if (phase == Phase.WAITING_FOR_FINAL_RESPONSE) {
+                // If we already entered all steps (including PIN) and then timed out waiting
+                // for a final summary, the transaction was likely sent. Instead of failing,
+                // we report completion with whatever message we captured (or empty).
+                Notify.log(TAG, "Timeout waiting for final response; reporting completion anyway");
+                completeAutomation();
+            } else {
+                failAutomation("USSD timeout while waiting for step " + (currentStep + 1), currentStep);
+            }
         } else {
             scheduleTimeout();
         }
@@ -285,12 +280,18 @@ public class UssdAccessibilityService extends AccessibilityService {
         if (node == null) {
             return;
         }
-        // Skip clickable nodes (Send/Cancel/OK buttons) - their labels are not part of the
-        // provider's result message and can corrupt status detection (e.g. a "Cancel" button
-        // label making a genuinely successful message match the "cancel" failure keyword).
-        if (!node.isClickable()) {
-            CharSequence text = node.getText();
-            if (text != null && text.length() > 0) {
+        // Capture text from all nodes. We previously skipped clickable nodes to avoid button
+        // labels like "Cancel", but some carriers (e.g. Nagad) put the main success message
+        // inside a node that the system marks as clickable. To avoid capturing buttons,
+        // we can check if the text matches common button labels.
+        CharSequence text = node.getText();
+        if (text != null && text.length() > 0) {
+            String txt = text.toString().toLowerCase();
+            boolean isButton = txt.equals("ok") || txt.equals("send") || txt.equals("cancel")
+                    || txt.equals("dismiss") || txt.equals("back") || txt.equals("ঠিক আছে")
+                    || txt.equals("বন্ধ করুন") || txt.equals("বাতিল");
+
+            if (!isButton) {
                 if (sb.length() > 0) sb.append(' ');
                 sb.append(text);
             }

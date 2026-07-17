@@ -43,10 +43,12 @@ public class UssdManager {
 
     /** Domain rule: recipient numbers arrive with a 2-char prefix that must be trimmed before dialing. */
     private static String trimFirstTwoDigits(String value) {
-//        if (value == null) return "";
-//        String trimmed = value.trim();
-//        return trimmed.length() > 2 ? trimmed.substring(2) : "";
-        return value;
+        if (value == null) return "";
+        String trimmed = value.trim();
+        if (trimmed.startsWith("88")) {
+            return trimmed.substring(2);
+        }
+        return trimmed;
     }
 
     public static void init(Context context) {
@@ -164,7 +166,10 @@ public class UssdManager {
                 UssdAccessibilityService.startSequence(id, dialSteps, new UssdAccessibilityService.OnSequenceCompleteListener() {
                     @Override
                     public void onComplete(String finishedId, String finalMessage) {
-                        if (!isRunActive(generation)) return;
+                        if (!isRunActive(generation)) {
+                            Log.w(TAG, "onComplete ignored: run no longer active for " + finishedId);
+                            return;
+                        }
                         Notify.event(TAG, "USSD finished: " + finishedId);
                         // Keep isRunning true through the result API so queue order is preserved.
                         reportResult(finishedId, request, resolvedProvider, finalMessage, generation);
@@ -172,7 +177,10 @@ public class UssdManager {
 
                     @Override
                     public void onError(String failedId, String errorMessage) {
-                        if (!isRunActive(generation)) return;
+                        if (!isRunActive(generation)) {
+                            Log.w(TAG, "onError ignored: run no longer active for " + failedId);
+                            return;
+                        }
                         Notify.eventError(TAG, "USSD failed: " + errorMessage);
                         finishCurrent();
                         WithdrawalManager.onWithdrawalRetryable(failedId, "ussd_error");
@@ -264,14 +272,14 @@ public class UssdManager {
 
         // Not a clear success (rejected/pending): the on-screen message can't be trusted to
         // contain real transaction data, so only rawMessage + status + withdrawalId go out;
-        // every other param is sent empty rather than guessed/parsed.
-        String amount = "";
-        String receiver = "";
-        String trxId = "";
-        String sender = "";
-        String deviceId = "";
-        String receivedAtIso = "";
-        String apiProvider = "";
+        // every other param is sent as "null" rather than guessed/parsed.
+        String amount = "null";
+        String receiver = "null";
+        String trxId = "null";
+        String sender = "null";
+        String deviceId = appContext != null ? DeviceUtils.getDeviceId(appContext) : "null";
+        String receivedAtIso = nowIso();
+        String apiProvider = provider;
 
         if (isSuccess) {
             // Extract the API params from the ACTUAL final USSD (success) message. Fall back to
@@ -293,9 +301,6 @@ public class UssdManager {
             if (sender.isEmpty()) {
                 sender = reqReceiver;
             }
-            deviceId = appContext != null ? DeviceUtils.getDeviceId(appContext) : "";
-            receivedAtIso = nowIso();
-            apiProvider = provider;
         }
 
         Notify.event(TAG, "Submitting withdrawal result: status=" + status);

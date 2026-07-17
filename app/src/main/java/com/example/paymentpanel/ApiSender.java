@@ -262,16 +262,16 @@ public class ApiSender {
         // double-processing the withdrawal.
         final JSONObject json = new JSONObject();
         try {
-            json.put("trxId", trxId == null ? "" : trxId);
-            json.put("deviceId", deviceId == null ? "" : deviceId);
-            json.put("rawMessage", rawMessage == null ? "" : rawMessage);
+            json.put("trxId", nullIfEmpty(trxId));
+            json.put("deviceId", nullIfEmpty(deviceId));
+            json.put("rawMessage", nullIfEmpty(rawMessage));
             json.put("amount", parseAmount(amount));
-            json.put("provider", provider == null ? "" : provider);
-            json.put("sender", sender == null ? "" : sender);
-            json.put("receiver", receiver == null ? "" : receiver);
-            json.put("receivedAt", receivedAtIso == null ? "" : receivedAtIso);
+            json.put("provider", nullIfEmpty(provider));
+            json.put("sender", nullIfEmpty(sender));
+            json.put("receiver", nullIfEmpty(receiver));
+            json.put("receivedAt", nullIfEmpty(receivedAtIso));
             json.put("transactionType", "withdraw");
-            json.put("withdrawalId", withdrawalId == null ? "" : withdrawalId);
+            json.put("withdrawalId", nullIfEmpty(withdrawalId));
             json.put("status", status == null ? ResultStatusMapper.PENDING : status);
         } catch (Exception e) {
             Log.e(TAG, "create-withdrawal body build failed: " + e.getClass().getSimpleName());
@@ -356,6 +356,10 @@ public class ApiSender {
     // Helpers
     // ---------------------------------------------------------------------------------
 
+    private static String nullIfEmpty(String s) {
+        return (s == null || s.trim().isEmpty()) ? "null" : s;
+    }
+
     private static void writeBody(HttpURLConnection conn, String body) throws Exception {
         OutputStream os = conn.getOutputStream();
         os.write(body.getBytes("UTF-8"));
@@ -392,7 +396,7 @@ public class ApiSender {
 
     /** Sends amount as an int/double when possible (backend sample uses a number), else the raw string. */
     private static Object parseAmount(String amount) {
-        if (amount == null || amount.trim().isEmpty()) return 0;
+        if (amount == null || amount.trim().isEmpty()) return "null";
         String a = amount.trim().replace(",", "");
         try {
             if (a.contains(".")) return Double.parseDouble(a);

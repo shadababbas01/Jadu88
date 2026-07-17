@@ -47,6 +47,7 @@
     <color name="merchant_input">#F7FAFA</color>
     <color name="login_card">#FFFCFC</color>
     <color name="login_card_stroke">#33FFFFFF</color>
+    <color name="login_button_text">#FFFFFFFF</color>
     <color name="bkash_soft">#FFF0F4</color>
     <color name="nagad_soft">#FFF4E9</color>
     <color name="payment_icon_background">#0D1B2A</color>
