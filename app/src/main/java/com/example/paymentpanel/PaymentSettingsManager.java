@@ -60,6 +60,10 @@ public final class PaymentSettingsManager {
         return getSelectedSimSlot(provider) != null && !isBlank(getSavedPin(provider));
     }
 
+    public boolean isAnyProviderConfigured() {
+        return isConfigured(PaymentProvider.BKASH) || isConfigured(PaymentProvider.NAGAD);
+    }
+
     public boolean areAllProvidersConfigured() {
         return isConfigured(PaymentProvider.BKASH) && isConfigured(PaymentProvider.NAGAD);
     }

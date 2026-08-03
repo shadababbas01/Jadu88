@@ -69,8 +69,8 @@ public class WithdrawalManager {
             Notify.log(TAG, "start() ignored: no auth token");
             return;
         }
-        if (!PaymentSettingsManager.get().areAllProvidersConfigured()) {
-            Notify.eventError(TAG, "Configure bKash and Nagad payment settings before processing");
+        if (!PaymentSettingsManager.get().isAnyProviderConfigured()) {
+            Notify.eventError(TAG, "Configure at least one payment provider (bKash or Nagad) before processing");
             return;
         }
         boolean firstStart = started.compareAndSet(false, true);
@@ -89,7 +89,7 @@ public class WithdrawalManager {
             Notify.eventError(TAG, "Push received but not logged in - cannot process until login");
             return;
         }
-        if (!PaymentSettingsManager.get().areAllProvidersConfigured()) {
+        if (!PaymentSettingsManager.get().isAnyProviderConfigured()) {
             Notify.eventError(TAG, "Payment settings are required before processing withdrawals");
             return;
         }
@@ -125,17 +125,29 @@ public class WithdrawalManager {
         // Do NOT clear the persisted pending list; it will be retried after re-login.
     }
 
-    /** Decides the next action: process local items first, otherwise fetch from the API. */
     private static void pump() {
         if (!started.get() || !ApiSender.hasToken()) {
             return;
         }
         List<JSONObject> local = getWithdrawalList();
-        if (!local.isEmpty()) {
-            Notify.event(TAG, "Processing " + local.size() + " local withdrawal(s) first");
-            UssdManager.addToQueue(local);
+        List<JSONObject> toProcess = new ArrayList<>();
+
+        for (JSONObject request : local) {
+            String providerStr = resolveProvider(request);
+            PaymentProvider provider = PaymentProvider.fromNormalized(providerStr);
+            if (provider != null && PaymentSettingsManager.get().isConfigured(provider)) {
+                toProcess.add(request);
+            }
+        }
+
+        if (!toProcess.isEmpty()) {
+            Notify.event(TAG, "Processing " + toProcess.size() + " configured withdrawal(s)");
+            UssdManager.addToQueue(toProcess);
         } else {
-            Notify.event(TAG, "Local list empty - calling withdraw API");
+            // Only fetch from API if we don't have anything local OR if we have local items
+            // but none of them match our current configuration (to see if new matching ones exist).
+            Notify.event(TAG, local.isEmpty() ? "Local list empty - calling withdraw API"
+                    : "No local items match current config - checking API for more");
             fetchWithdrawals();
         }
     }

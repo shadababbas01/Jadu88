@@ -50,6 +50,7 @@ public final class DashboardActivity extends AppCompatActivity {
     private View nagadFieldsGroup;
     private Button bkashSaveButton;
     private Button nagadSaveButton;
+    private Button startProcessButton;
     private TextView saveStatus;
     private TextView usernameText;
     private TextView deviceText;
@@ -118,7 +119,7 @@ public final class DashboardActivity extends AppCompatActivity {
     protected void onResume() {
         super.onResume();
         if (SessionManager.get().hasUsableSession()
-                && PaymentSettingsManager.get().areAllProvidersConfigured()
+                && PaymentSettingsManager.get().isAnyProviderConfigured()
                 && hasPaymentPermissions()) {
             WithdrawalManager.onAppResumed();
         }
@@ -152,6 +153,7 @@ public final class DashboardActivity extends AppCompatActivity {
         nagadFieldsGroup = findViewById(R.id.nagadFieldsGroup);
         bkashSaveButton = findViewById(R.id.bkashSaveButton);
         nagadSaveButton = findViewById(R.id.nagadSaveButton);
+        startProcessButton = findViewById(R.id.startProcessButton);
         saveStatus = findViewById(R.id.saveStatus);
         usernameText = findViewById(R.id.dashboardUsername);
         deviceText = findViewById(R.id.dashboardDevice);
@@ -168,6 +170,18 @@ public final class DashboardActivity extends AppCompatActivity {
         });
         bkashSaveButton.setOnClickListener(view -> saveProvider(PaymentProvider.BKASH));
         nagadSaveButton.setOnClickListener(view -> saveProvider(PaymentProvider.NAGAD));
+        startProcessButton.setOnClickListener(view -> {
+            if (PaymentSettingsManager.get().isAnyProviderConfigured()) {
+                WithdrawalManager.start();
+                saveStatus.setText(R.string.processing_started);
+                saveStatus.setTextColor(ContextCompat.getColor(this, R.color.merchant_green));
+                saveStatus.setVisibility(View.VISIBLE);
+            } else {
+                saveStatus.setText(R.string.configure_at_least_one);
+                saveStatus.setTextColor(ContextCompat.getColor(this, R.color.error_red));
+                saveStatus.setVisibility(View.VISIBLE);
+            }
+        });
         findViewById(R.id.logoutButton).setOnClickListener(view -> logout());
         findViewById(R.id.accessibilityButton).setOnClickListener(view ->
                 startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
@@ -264,9 +278,10 @@ public final class DashboardActivity extends AppCompatActivity {
                 nagadToggle.setChecked(true);
                 nagadFieldsGroup.setVisibility(View.GONE);
             }
-            if (PaymentSettingsManager.get().areAllProvidersConfigured()) {
-                WithdrawalManager.start();
-            }
+            // Auto-start only if it's the first time and both are ready, or just let the button handle it?
+            // The user requested a button, so I'll keep the button as the main way but maybe
+            // auto-start is still okay if it was already running?
+            // Actually, let's keep it simple and just let the button or push trigger it.
         }
     }
 
@@ -329,7 +344,7 @@ public final class DashboardActivity extends AppCompatActivity {
         if (requestCode == PAYMENT_PERMISSION_REQUEST) {
             refreshSimChoices();
             if (hasPaymentPermissions()
-                    && PaymentSettingsManager.get().areAllProvidersConfigured()) {
+                    && PaymentSettingsManager.get().isAnyProviderConfigured()) {
                 WithdrawalManager.start();
             }
         }

@@ -160,7 +160,7 @@ public final class MainActivity extends AppCompatActivity {
         WithdrawalManager.init(getApplicationContext());
         UssdManager.init(getApplicationContext());
 
-        if (PaymentSettingsManager.get().areAllProvidersConfigured()
+        if (PaymentSettingsManager.get().isAnyProviderConfigured()
                 && hasPaymentPermissions()) {
             WithdrawalManager.start();
         }
